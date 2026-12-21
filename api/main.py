@@ -13,10 +13,9 @@ import os
 import secrets
 import sqlite3
 import uuid
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -74,20 +73,6 @@ def connect_db() -> sqlite3.Connection:
     return db
 
 
-@contextmanager
-def db_connection() -> Iterator[sqlite3.Connection]:
-    """Commit on success, roll back on error, and always close the connection."""
-    db = connect_db()
-    try:
-        yield db
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
-
-
 def require_token(authorization: str | None = Header(default=None)) -> None:
     """Reject requests unless their Bearer token matches the configured secret."""
     if not TOKEN or TOKEN.startswith("replace-with-"):
@@ -102,13 +87,8 @@ def task_record(row: sqlite3.Row) -> dict[str, Any]:
     return dict(row)
 
 
-def build_agent_prompt(task: str) -> str:
-    """Pass the submitted task to OpenClaw without adding repository instructions."""
-    return task
-
 def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
-    """Extract the agent's final text and any structured error from CLI JSON."""
-    """Return user-facing final text and a structured CLI error, if present."""
+    """Return user-facing final text and any structured CLI error from CLI JSON."""
     try:
         payload = json.loads(raw_stdout)
     except json.JSONDecodeError:
@@ -167,7 +147,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
                 "--agent",
                 OPENCLAW_AGENT_ID,
                 "--message",
-                build_agent_prompt(task),
+                task,
                 "--timeout",
                 str(TIMEOUT),
                 "--json",
