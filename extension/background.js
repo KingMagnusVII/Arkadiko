@@ -59,7 +59,7 @@ async function getTabProfile(tabId) {
   if (!profile?.id) {
     profile = {
       id: crypto.randomUUID(),
-      name: "Tab " + tabId,
+      name: "ChatGPT",
       tabId,
       createdAt: new Date().toISOString()
     };
