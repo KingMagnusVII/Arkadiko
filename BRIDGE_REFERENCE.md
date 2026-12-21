@@ -1,6 +1,6 @@
 # OpenClaw ChatGPT Bridge — Complete Code and File Reference
 
-This document describes the current tab-profile implementation on the `feature/tab-profiles` branch. It documents source behavior; it does not claim the project has been integration-tested on the user's Windows PC.
+This document describes the current tab-profile implementation on the `main` branch. It documents source behavior; it does not claim the project has been integration-tested on the user's Windows PC.
 
 ## 1. Architecture
 
@@ -30,7 +30,8 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 
 - Each ChatGPT tab gets a profile record stored in Chrome extension local storage under `tabProfiles[String(tabId)]`.
 - A profile contains `id` (UUID), `name`, `tabId`, and `createdAt`. The popup creates a default name such as `Tab 123` the first time it sees a tab.
-- The extension popup lets the user rename the profile associated with the currently active ChatGPT tab.
+- The extension popup lists all tab profiles known to this Chrome extension profile. The user can switch the viewed profile, inspect that profile's queued task or latest report, copy/delete its latest finished report, and edit its display name.
+- Switching the viewed profile does not change which browser tab is armed: Open/Close Bridge always targets the currently active ChatGPT tab. The selected profile's name is saved against its own original tab ID.
 - Task submission reads the latest profile mapping for the sender's tab ID. It does not rely on whichever tab happens to be active when the task finishes.
 - The API stores `profile_id`, `profile_name`, and `tab_id` on every task row.
 - Completed reports and queued-task previews are stored by profile ID in `bridgeProfileResults` and `bridgeProfileQueuedTasks`. The popup displays the active tab's profile data rather than another tab's latest result.
@@ -57,7 +58,9 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 14. Subprocess timeout handling.
 15. Profile-filtered task history endpoints.
 16. Protection against overwriting an existing ChatGPT draft before result submission.
-17. Popup copy and delete controls for the active tab profile's latest report.
+17. Popup profile selector for viewing any known tab profile's latest report or queued task.
+18. Popup copy and delete controls for the selected profile's latest report.
+19. Editable display names for the selected profile, including profiles belonging to other tabs.
 18. Unauthenticated liveness endpoint.
 19. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
 
@@ -168,17 +171,17 @@ Owns the authenticated API handoff and polling lifecycle.
 Runs on ChatGPT pages. It watches new assistant turns for complete task tags while armed, waits for generation/text stability, and forwards task text to the extension service worker. When a result arrives, it checks that the composer is empty, inserts the report and submits it. It does not overwrite an existing draft. It also watches for ChatGPT's visible context-window-full panel and can click that panel's New chat button when the Bridge is armed.
 
 ### `extension/popup.html`
-Defines the dark monochrome popup shell, API URL/token fields, open/close controls, status, report surface and copy/delete controls. The per-tab profile editor is created by `popup.js` inside the existing popup layout.
+Defines the dark monochrome popup shell, API URL/token fields, open/close controls, status, report surface and copy/delete controls. The profile selector and name editor are created by `popup.js` inside the existing popup layout.
 
 ### `extension/popup.js`
-Owns popup settings, active-tab profile editing and profile-specific report display.
+Owns popup settings, profile selection/editing and profile-specific report display.
 
 - Resolves the active ChatGPT tab and reads/creates its profile record.
-- Adds a profile-name field and Save tab profile control to the popup.
+- Adds a selector containing all known tab profiles, a profile-name field and Save tab profile control.
 - Persists profile names in `chrome.storage.local.tabProfiles`, keyed by tab ID.
 - Opens/closes the content-script Bridge for the active ChatGPT tab.
-- Displays only the active tab profile's queued task or latest report.
-- Copies or deletes the latest finished report for that profile.
+- Defaults to the active tab profile and lets the user switch the displayed view to another known profile's queued task or latest report. Switching the view does not redirect task submissions or change the tab targeted by Open/Close Bridge.
+- Copies or deletes the latest finished report for the selected profile.
 - Watches storage changes to refresh profile/status/report UI.
 
 ## 6. Task lifecycle
