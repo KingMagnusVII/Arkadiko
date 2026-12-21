@@ -21,6 +21,55 @@
   const STABILITY_INTERVAL_MS = 650;
   const REQUIRED_STABLE_CHECKS = 3;
   const SCAN_INTERVAL_MS = 1200;
+  const CONTEXT_FULL_SCAN_INTERVAL_MS = 1000;
+  let contextFullClickInProgress = false;
+
+  // ChatGPT can show a blocking "Context window full" panel. Start a fresh
+  // summarized chat automatically by clicking that panel's own New chat button.
+  // This watcher is independent of the OpenClaw Bridge's armed state.
+  function visibleContextFullPanel() {
+    const headings = Array.from(document.querySelectorAll("h1,h2,h3,[role='heading']"));
+    const heading = headings.find(element =>
+      isVisible(element) &&
+      (element.innerText || element.textContent || "").trim().toLowerCase() === "context window full"
+    );
+    if (!heading) return null;
+
+    let panel = heading;
+    for (let depth = 0; depth < 8 && panel; depth += 1, panel = panel.parentElement) {
+      if (!(panel instanceof HTMLElement)) continue;
+      const text = (panel.innerText || panel.textContent || "").toLowerCase();
+      if (!text.includes("start a new chat with an automatic summary")) continue;
+      const newChatButton = Array.from(panel.querySelectorAll("button,[role='button']"))
+        .find(button => {
+          const label = (button.getAttribute("aria-label") || button.innerText || button.textContent || "")
+            .replace(/\\s+/g, " ").trim().toLowerCase();
+          return isVisible(button) && label === "new chat" &&
+            !button.matches(":disabled,[aria-disabled='true']");
+        });
+      if (newChatButton) return { panel, button: newChatButton };
+    }
+    return null;
+  }
+
+  function handleContextWindowFull() {
+    const match = visibleContextFullPanel();
+    if (!match) {
+      contextFullClickInProgress = false;
+      return;
+    }
+    if (contextFullClickInProgress) return;
+    contextFullClickInProgress = true;
+    match.button.click();
+  }
+
+  const contextFullObserver = new MutationObserver(() => handleContextWindowFull());
+  if (document.documentElement) {
+    contextFullObserver.observe(document.documentElement, {
+      childList: true, subtree: true, characterData: true, attributes: true
+    });
+  }
+  setInterval(handleContextWindowFull, CONTEXT_FULL_SCAN_INTERVAL_MS);
   const TAG_RE = /(?:<|&lt;)OpenClaw(?:>|&gt;)([\s\S]*?)(?:<\/|&lt;\/)OpenClaw(?:>|&gt;)/gi;
 
   let enabled = false;
