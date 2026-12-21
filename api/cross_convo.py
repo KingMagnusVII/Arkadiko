@@ -82,13 +82,12 @@ def create_cross_convo_router(
 
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
     async def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
-        """Delete queued pings sent or received by the closing tab."""
+        """Delete all ping records sent or received by the closing tab."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             cursor = db.execute(
                 """DELETE FROM cross_convo_messages
-                   WHERE status IN ('queued', 'sending')
-                     AND (source_tab_id=? OR target_tab_id=?)""",
+                   WHERE source_tab_id=? OR target_tab_id=?""",
                 (tab_id, tab_id),
             )
             deleted_count = cursor.rowcount
