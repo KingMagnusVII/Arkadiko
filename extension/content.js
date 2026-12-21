@@ -385,28 +385,28 @@
       if (!token) return;
       const identity = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-current-tab-id" });
       if (!identity?.ok || !Number.isInteger(identity.tabId)) return;
-      const response = await fetch(endpoint + "/v1/cross-convo/inbox?tab_id=" +
-        encodeURIComponent(String(identity.tabId)), {
-        headers: { "Authorization": "Bearer " + token }
+      const inboxResult = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-get-ping-inbox",
+        tabId: identity.tabId
       });
-      if (!response.ok) return;
-      const inbox = await response.json();
+      if (!inboxResult?.ok) {
+        throw new Error(inboxResult?.error || "The extension could not retrieve this tab's inbox.");
+      }
+      const inbox = inboxResult.messages || [];
       for (const item of inbox) {
         if (generationActive()) break;
         const currentComposer = findComposer();
         if (!currentComposer || composerText(currentComposer).trim()) break;
         try {
           await deliverPingToChat(item.message);
-          const ack = await fetch(endpoint + "/v1/cross-convo/messages/" +
-            encodeURIComponent(item.message_id) + "/ack", {
-            method: "POST",
-            headers: {
-              "Authorization": "Bearer " + token,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ tab_id: item.target_tab_id })
+          const ack = await chrome.runtime.sendMessage({
+            type: "openclaw-bridge-ack-ping",
+            messageId: item.message_id,
+            tabId: identity.tabId
           });
-          if (!ack.ok) throw new Error("Message was sent, but the queue acknowledgement failed.");
+          if (!ack?.ok) {
+            throw new Error(ack?.error || "Message was sent, but the queue acknowledgement failed.");
+          }
         } catch (error) {
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
           break;
