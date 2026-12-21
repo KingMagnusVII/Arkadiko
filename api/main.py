@@ -31,6 +31,7 @@ load_dotenv(BASE_DIR.parent / ".env")
 TOKEN = os.getenv("BRIDGE_API_TOKEN", "")
 OPENCLAW_COMMAND = os.getenv("OPENCLAW_COMMAND", "openclaw")
 OPENCLAW_ENTRYPOINT = os.getenv("OPENCLAW_ENTRYPOINT", "")
+OPENCLAW_PROFILE = os.getenv("OPENCLAW_PROFILE", "magnus").strip()
 OPENCLAW_AGENT_ID = os.getenv("OPENCLAW_AGENT_ID", "main")
 WORKSPACE = Path(os.getenv("OPENCLAW_WORKSPACE", r"C:\Magnus\Code\DSA")).expanduser().resolve()
 TIMEOUT = max(10, int(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "300")))
@@ -161,6 +162,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
             command.append(OPENCLAW_ENTRYPOINT)
         command.extend(
             [
+                *(["--profile", OPENCLAW_PROFILE] if OPENCLAW_PROFILE else []),
                 "agent",
                 "--agent",
                 OPENCLAW_AGENT_ID,
