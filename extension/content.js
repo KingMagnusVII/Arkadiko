@@ -82,7 +82,8 @@
 
   let enabled = false;
   let stateReady = false;
-  let pendingEnable = null;
+  let resolveStateReady;
+  const stateReadyPromise = new Promise(resolve => { resolveStateReady = resolve; });
   const historicalNodes = new WeakSet();
   const timers = new WeakMap();
   const processingNodes = new WeakSet();
@@ -198,13 +199,10 @@
     await chrome.storage.local.set({ bridgeLastStatus: { message, kind, ...extra } });
   }
 
-  // The popup can be clicked before storage finishes loading; defer that request
-  // so initialization cannot accidentally overwrite the user's latest choice.
+  // Wait for this tab's saved state before applying popup commands. This avoids
+  // acknowledging an open/close request before it has actually been persisted.
   async function setEnabled(next) {
-    if (!stateReady) {
-      pendingEnable = next === true;
-      return { ok: true, enabled: pendingEnable, waitingForInitialization: true };
-    }
+    if (!stateReady) await stateReadyPromise;
     enabled = next === true;
     if (enabled) {
       seedHistory();
@@ -361,20 +359,12 @@
   chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" }).then(saved => {
     enabled = saved?.ok === true && saved.enabled === true;
     stateReady = true;
+    resolveStateReady();
     if (enabled) seedHistory();
-    if (pendingEnable !== null) {
-      const requested = pendingEnable;
-      pendingEnable = null;
-      setEnabled(requested).catch(error => reportStatus("Bridge state error: " + error.message, "error"));
-    }
   }).catch(error => {
     stateReady = true;
+    resolveStateReady();
     reportStatus("Could not initialize bridge state: " + error.message, "error");
-    if (pendingEnable !== null) {
-      const requested = pendingEnable;
-      pendingEnable = null;
-      setEnabled(requested).catch(() => {});
-    }
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
