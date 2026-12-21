@@ -22,6 +22,7 @@ from profile_system import (
     create_profile_router,
     ensure_profile_schema,
 )
+from cross_convo import create_cross_convo_router, ensure_cross_convo_schema
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -196,6 +197,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
 async def startup() -> None:
     with db_connection() as db:
         ensure_task_schema(db)
+        ensure_cross_convo_schema(db)
 
 
 @app.get("/health")
@@ -224,6 +226,7 @@ async def submit_task(body: TaskRequest) -> dict[str, str]:
 
 
 app.include_router(create_profile_router(db_connection, task_record, require_token))
+app.include_router(create_cross_convo_router(db_connection, require_token))
 
 
 @app.get("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
