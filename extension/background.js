@@ -140,6 +140,25 @@ async function runTask(taskId, task, tabId, profile) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "openclaw-bridge-get-tab-state" || message?.type === "openclaw-bridge-set-tab-state") {
+    (async () => {
+      try {
+        const tabId = sender.tab?.id;
+        if (!Number.isInteger(tabId)) throw new Error("Could not identify the requesting browser tab.");
+        const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
+        if (message.type === "openclaw-bridge-set-tab-state") {
+          const next = { ...bridgeTabStates, [String(tabId)]: message.enabled === true };
+          await chrome.storage.local.set({ bridgeTabStates: next });
+          sendResponse({ ok: true, enabled: next[String(tabId)] });
+        } else {
+          sendResponse({ ok: true, enabled: bridgeTabStates[String(tabId)] === true });
+        }
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message });
+      }
+    })();
+    return true;
+  }
   if (message?.type !== "openclaw-bridge-submit-task") return false;
   (async () => {
     try {
