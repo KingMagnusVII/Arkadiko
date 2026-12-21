@@ -374,7 +374,7 @@
   // an unfinished draft leave messages queued for a later poll.
   let pingInboxPollInProgress = false;
   async function pollPingInbox() {
-    if (pingInboxPollInProgress || generationActive()) return;
+    if (!stateReady || !enabled || pingInboxPollInProgress || generationActive()) return;
     pingInboxPollInProgress = true;
     try {
       const composer = findComposer();
@@ -394,10 +394,11 @@
       }
       const inbox = inboxResult.messages || [];
       for (const item of inbox) {
-        if (generationActive()) break;
+        if (!stateReady || !enabled || generationActive()) break;
         const currentComposer = findComposer();
         if (!currentComposer || composerText(currentComposer).trim()) break;
         try {
+          if (!stateReady || !enabled) break;
           await deliverPingToChat(item.message);
           const ack = await chrome.runtime.sendMessage({
             type: "openclaw-bridge-ack-ping",
@@ -564,7 +565,7 @@
     if (enabled && stateReady) document.querySelectorAll(SELECTOR).forEach(schedule);
   }, SCAN_INTERVAL_MS);
 
-  // Cross-tab pings are independent of the OpenClaw task bridge's Open/Close switch.
+  // Cross-tab pings are gated by this tab's Open/Close bridge state.
   const pingHistoricalNodes = new WeakSet();
   const pingTimers = new WeakMap();
   const pingProcessed = new WeakMap();
@@ -581,10 +582,11 @@
   }
   function schedulePings(element) {
     const node = normalize(element);
-    if (!node || !isAssistant(node, element) || pingHistoricalNodes.has(node)) return;
+    if (!stateReady || !enabled || !node || !isAssistant(node, element) || pingHistoricalNodes.has(node)) return;
     const prior = pingTimers.get(node);
     if (prior) clearTimeout(prior);
     const timer = setTimeout(async () => {
+      if (!stateReady || !enabled) return;
       let lastText = getText(node);
       if (!lastText) return;
       let stableChecks = 0;
@@ -598,13 +600,14 @@
           stableChecks += 1;
         }
       }
-      if (generationActive()) return;
+      if (!stateReady || !enabled || generationActive()) return;
       const pings = extractPings(getText(node));
       const processed = pingProcessed.get(node) || new Set();
       for (let index = 0; index < pings.length; index += 1) {
         const ping = pings[index];
         const key = JSON.stringify([index, ping.targetName, ping.message]);
         if (processed.has(key)) continue;
+        if (!stateReady || !enabled) break;
         const result = await chrome.runtime.sendMessage({
           type: "openclaw-bridge-send-ping",
           targetName: ping.targetName,
