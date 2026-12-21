@@ -1,7 +1,7 @@
 """Local FastAPI relay between the browser extension and the OpenClaw agent CLI.
 
 The module owns task validation, bearer-token authentication, SQLite persistence,
-prompt construction, subprocess execution, timeout handling, and result retrieval.
+task forwarding, subprocess execution, timeout handling, and result retrieval.
 It deliberately does not alter OpenClaw pairing or execution-approval settings.
 """
 
