@@ -43,24 +43,24 @@
       const newChatButton = Array.from(panel.querySelectorAll("button,[role='button']"))
         .find(button => {
           const label = (button.getAttribute("aria-label") || button.innerText || button.textContent || "")
-            .replace(/\\s+/g, " ").trim().toLowerCase();
+            .replace(/\s+/g, " ").trim().toLowerCase();
           return isVisible(button) && label === "new chat" &&
             !button.matches(":disabled,[aria-disabled='true']");
         });
-      if (newChatButton) return { panel, button: newChatButton };
+      if (newChatButton) return newChatButton;
     }
     return null;
   }
 
   function handleContextWindowFull() {
-    const match = visibleContextFullPanel();
-    if (!match) {
+    const button = visibleContextFullPanel();
+    if (!button) {
       contextFullClickInProgress = false;
       return;
     }
     if (contextFullClickInProgress) return;
     contextFullClickInProgress = true;
-    match.button.click();
+    button.click();
   }
 
   const contextFullObserver = new MutationObserver(() => handleContextWindowFull());
@@ -382,7 +382,7 @@
         });
         try {
           const response = await chrome.runtime.sendMessage({
-            type: "openclaw-bridge-submit-task", task, pageUrl: location.href
+            type: "openclaw-bridge-submit-task", task
           });
           if (!response?.ok) throw new Error(response?.error || "Task submission failed.");
         } catch (error) {
