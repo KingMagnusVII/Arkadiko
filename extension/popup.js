@@ -83,8 +83,15 @@ async function getActiveTab() {
 
 async function ensureActiveProfile() {
   const tab = await getActiveTab();
-  const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+  const { tabProfiles: storedProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+  const tabProfiles = Object.fromEntries(Object.entries(storedProfiles).map(([key, profile]) => [
+    key,
+    profile?.id && /^Tab \\d+$/.test(profile.name || "") ? { ...profile, name: "ChatGPT" } : profile
+  ]));
   knownProfiles = tabProfiles;
+  if (Object.values(tabProfiles).some(profile => profile?.id && /^Tab \\d+$/.test(storedProfiles[String(profile.tabId)]?.name || ""))) {
+    await chrome.storage.local.set({ tabProfiles });
+  }
 
   if (!tab?.id || !/^https:\/\/chatgpt\.com\//.test(tab.url || "")) {
     activeTabId = null;
