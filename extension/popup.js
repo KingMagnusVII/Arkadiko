@@ -301,8 +301,9 @@ saveProfileButton.addEventListener("click", () => saveSelectedProfile().catch(er
 openButton.addEventListener("click", async () => {
   try {
     await persistSettings();
-    await sendBridgeCommand("openclaw-bridge-open");
-    await refreshActiveBridgeState();
+    const response = await sendBridgeCommand("openclaw-bridge-open");
+    if (response?.enabled !== true) throw new Error("The selected tab did not confirm that its bridge is open.");
+    paintBridgeOpen(true);
     setStatus("Bridge open for profile “" + selectedProfile.name + "” (Tab " + selectedProfile.tabId + ").", "working");
   } catch (error) {
     setStatus(error.message, "error");
@@ -311,8 +312,9 @@ openButton.addEventListener("click", async () => {
 
 closeButton.addEventListener("click", async () => {
   try {
-    await sendBridgeCommand("openclaw-bridge-close");
-    await refreshActiveBridgeState();
+    const response = await sendBridgeCommand("openclaw-bridge-close");
+    if (response?.enabled !== false) throw new Error("The selected tab did not confirm that its bridge is closed.");
+    paintBridgeOpen(false);
     setStatus("Bridge closed for profile “" + selectedProfile.name + "” (Tab " + selectedProfile.tabId + ").");
   } catch (error) {
     setStatus(error.message, "error");
