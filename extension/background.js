@@ -377,3 +377,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   })();
   return true;
 });
+
+// A browser tab closing also closes its Bridge. Remove every ping involving
+// that tab, regardless of whether it is queued, sending, or otherwise pending.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  (async () => {
+    const tabKey = String(tabId);
+    try {
+      const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
+      if (Object.prototype.hasOwnProperty.call(bridgeTabStates, tabKey)) {
+        const next = { ...bridgeTabStates };
+        delete next[tabKey];
+        await chrome.storage.local.set({ bridgeTabStates: next });
+      }
+    } catch (error) {
+      console.warn("Could not clear Bridge state for closed tab", tabId, error);
+    }
+
+    try {
+      await apiRequest(
+        "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(tabKey),
+        { method: "DELETE" }
+      );
+    } catch (error) {
+      console.warn("Could not clear pings for closed tab", tabId, error);
+    }
+  })();
+});
