@@ -135,9 +135,18 @@ async function ensureActiveProfile() {
 }
 
 async function refreshActiveBridgeState() {
-  const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
   const profileTabId = selectedProfile?.tabId;
-  paintBridgeOpen(profileTabId != null && bridgeTabStates[String(profileTabId)] === true);
+  if (!Number.isInteger(profileTabId)) {
+    paintBridgeOpen(false);
+    return;
+  }
+  const response = await chrome.runtime.sendMessage({
+    type: "openclaw-bridge-get-tab-state-for-tab",
+    tabId: profileTabId
+  });
+  if (!response?.ok) throw new Error(response?.error || "Could not read the selected tab's bridge state.");
+  // Ignore a late response if the user switched profiles while it was in flight.
+  if (selectedProfile?.tabId === profileTabId) paintBridgeOpen(response.enabled === true);
 }
 
 function renderProfileOptions() {
@@ -202,20 +211,17 @@ async function saveSelectedProfile() {
 
 async function sendBridgeCommand(type) {
   const targetTabId = selectedProfile?.tabId;
-  if (!Number.isInteger(targetTabId)) {
-    throw new Error("Select a valid tab profile first.");
+  if (!Number.isInteger(targetTabId)) throw new Error("Select a valid tab profile first.");
+  const enabled = type === "openclaw-bridge-open";
+  const response = await chrome.runtime.sendMessage({
+    type: "openclaw-bridge-set-tab-state-for-tab",
+    tabId: targetTabId,
+    enabled
+  });
+  if (!response?.ok || response.enabled !== enabled) {
+    throw new Error(response?.error || "The selected tab did not confirm the requested bridge state.");
   }
-  const tab = await chrome.tabs.get(targetTabId);
-  if (!tab?.id || !/^https:\/\/chatgpt\.com\//.test(tab.url || "")) {
-    throw new Error("The selected profile's ChatGPT tab is no longer available.");
-  }
-  try {
-    const response = await chrome.tabs.sendMessage(targetTabId, { type });
-    if (response?.ok === false) throw new Error(response.error || "Bridge command failed.");
-    return response;
-  } catch (error) {
-    throw new Error("Could not reach the ChatGPT tab. Reload the extension and refresh ChatGPT. " + error.message);
-  }
+  return response;
 }
 
 // Compact profile tabs: names stay on the tabs; the browser tab number sits below.
