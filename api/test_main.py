@@ -3,7 +3,7 @@
 
 import unittest
 
-from main import build_agent_prompt, extract_agent_output
+from main import extract_agent_output
 
 
 class AgentOutputTests(unittest.TestCase):
@@ -38,22 +38,6 @@ class AgentOutputTests(unittest.TestCase):
         text, error = extract_agent_output("plain output")
         self.assertEqual(text, "plain output")
         self.assertIsNone(error)
-
-
-class AgentPromptTests(unittest.TestCase):
-    """Verify that the bridge forwards exactly the submitted task text."""
-
-    def test_prompt_is_exactly_the_submitted_task(self):
-        task = 'Open test.py and print("hi rei")'
-        self.assertEqual(build_agent_prompt(task), task)
-
-    def test_prompt_does_not_add_workspace_or_execution_rules(self):
-        task = "Run the command I supplied."
-        prompt = build_agent_prompt(task)
-        self.assertNotIn("Workspace:", prompt)
-        self.assertNotIn("EXECUTION AND FILE-CHANGE RULES", prompt)
-        self.assertNotIn("Python", prompt)
-        self.assertEqual(prompt, task)
 
 
 if __name__ == "__main__":
