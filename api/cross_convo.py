@@ -87,7 +87,7 @@ def create_cross_convo_router(
             ensure_cross_convo_schema(db)
             cursor = db.execute(
                 """DELETE FROM cross_convo_messages
-                   WHERE status='queued'
+                   WHERE status IN ('queued', 'sending')
                      AND (source_tab_id=? OR target_tab_id=?)""",
                 (tab_id, tab_id),
             )
@@ -130,8 +130,33 @@ def create_cross_convo_router(
             if row["status"] == "queued":
                 db.execute(
                     """UPDATE cross_convo_messages
-                       SET status='delivered', delivered_at=?
+                       SET status='sending'
                        WHERE message_id=? AND status='queued'""",
+                    (message_id,),
+                )
+        return {"message_id": message_id, "status": "sending"}
+
+    @router.post("/v1/cross-convo/messages/{message_id}/complete",
+                 dependencies=[Depends(require_token)])
+    async def complete_message(
+        message_id: str, body: AcknowledgeRequest
+    ) -> dict[str, str]:
+        """Mark a reserved ping delivered after the Send click."""
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            row = db.execute(
+                "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Ping was cancelled or removed from the queue.")
+            if row["target_tab_id"] != body.tab_id:
+                raise HTTPException(status_code=403, detail="Only the recipient tab can complete this message.")
+            if row["status"] == "sending":
+                db.execute(
+                    """UPDATE cross_convo_messages
+                       SET status='delivered', delivered_at=?
+                       WHERE message_id=? AND status='sending'""",
                     (utc_now(), message_id),
                 )
         return {"message_id": message_id, "status": "delivered"}
