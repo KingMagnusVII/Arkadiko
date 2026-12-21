@@ -18,9 +18,9 @@
     '[data-turn-key]:has([data-chatgpt-agent-turn-start])'
   ].join(',');
 
-  const DEBOUNCE_MS = 500;
-  const STABILITY_INTERVAL_MS = 650;
-  const REQUIRED_STABLE_CHECKS = 3;
+  const DEBOUNCE_MS = 150;
+  const STABILITY_INTERVAL_MS = 250;
+  const REQUIRED_STABLE_CHECKS = 2;
   const SCAN_INTERVAL_MS = 1200;
   const CONTEXT_FULL_SCAN_INTERVAL_MS = 1000;
   let contextFullClickInProgress = false;
