@@ -35,6 +35,7 @@ The browser extension popup is the control panel for the local execution bridge.
 ├── api/
 │   ├── main.py
 │   ├── profile_system.py
+│   ├── cross_convo.py
 │   ├── requirements.txt
 │   └── .env.example
 ├── extension/
@@ -171,6 +172,16 @@ When open, the content script waits for assistant generation to finish and the m
 Each ChatGPT browser tab is assigned its own Bridge profile. Backend profile models, SQLite migrations and profile-scoped task-history routes are implemented in `api/profile_system.py`; `api/main.py` imports and registers this module. The browser-side tab identity and popup UI remain in the extension's `background.js`, `content.js` and `popup.js`. Open the extension popup while viewing a ChatGPT tab, edit **Profile for this ChatGPT tab**, and save it. Tasks submitted from that tab carry its profile ID, display name, and tab ID. The popup shows that tab's own latest task/report, and the API stores profile metadata so task history can be queried independently at `GET /v1/profiles/{profile_id}/tasks`.
 
 These Bridge profiles separate task history and outputs; they do not create separate OpenClaw CLI profiles, agents, workspaces, or Windows security contexts. All tabs still use the `OPENCLAW_PROFILE` configured in `api/.env`. Chrome tab IDs are session-level identifiers, not permanent ChatGPT account identities.
+
+### Cross-conversation pings
+
+A ChatGPT tab can send a message to another open ChatGPT tab by including a complete tag in a new assistant response:
+
+```text
+<ping magnus>Can you review the API changes and report any issues?</ping>
+```
+
+The name after `ping` must exactly match one recipient tab's saved profile name (case-insensitive); profile names must be unique. The extension queues the message in the API's SQLite database. The recipient tab checks its inbox and submits the message to its ChatGPT conversation only when ChatGPT is not generating and its composer is empty. Busy tabs and tabs with an existing draft leave the ping queued. This feature is independent of the OpenClaw Bridge Open/Close switch, but requires the local API and a configured Bridge token.
 
 ## API
 
