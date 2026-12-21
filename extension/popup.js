@@ -135,7 +135,7 @@ async function ensureActiveProfile() {
 function renderProfileOptions() {
   profileTabs.innerHTML = "";
   const profiles = Object.values(knownProfiles).filter(profile => profile?.id);
-  profiles.sort((a, b) => (a.tabId === activeTabId ? -1 : b.tabId === activeTabId ? 1 : (a.name || "").localeCompare(b.name || "")));
+  profiles.sort((a, b) => Number(a.tabId) - Number(b.tabId));
   for (const profile of profiles) {
     const tab = document.createElement("button");
     tab.type = "button";
@@ -241,8 +241,11 @@ profileInput.maxLength = 80;
 profileInput.placeholder = "Enter profile name";
 profileInput.autocomplete = "off";
 profileInput.hidden = true;
-profileInput.style.cssText = "margin-top:9px";
-profileSection.append(profileHeading, profileTabs, profileDetails, profileInput);
+profileInput.style.cssText = "margin-top:0";
+const profileInputHalo = document.createElement("div");
+profileInputHalo.className = "halo profile-input-halo";
+profileInputHalo.append(profileInput);
+profileSection.append(profileHeading, profileTabs, profileDetails, profileInputHalo);
 document.querySelector(".actions").before(profileSection);
 
 async function restore() {
