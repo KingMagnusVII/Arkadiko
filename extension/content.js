@@ -399,6 +399,11 @@
         if (!currentComposer || composerText(currentComposer).trim()) break;
         try {
           if (!stateReady || !enabled) break;
+          const bridgeState = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" });
+          if (!bridgeState?.ok || bridgeState.enabled !== true) {
+            enabled = false;
+            break;
+          }
           await deliverPingToChat(item.message);
           const ack = await chrome.runtime.sendMessage({
             type: "openclaw-bridge-ack-ping",
