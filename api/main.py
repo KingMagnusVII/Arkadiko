@@ -13,9 +13,10 @@ import os
 import secrets
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -71,6 +72,20 @@ def connect_db() -> sqlite3.Connection:
     )
     db.commit()
     return db
+
+
+@contextmanager
+def db_connection() -> Iterator[sqlite3.Connection]:
+    """Commit on success, roll back on error, and always close the connection."""
+    db = connect_db()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
 
 
 def require_token(authorization: str | None = Header(default=None)) -> None:
