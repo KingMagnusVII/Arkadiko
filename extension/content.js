@@ -210,7 +210,8 @@
       seedHistory();
       handleContextWindowFull();
     }
-    await chrome.storage.local.set({ bridgeRunning: enabled });
+    const stateResult = await chrome.runtime.sendMessage({ type: "openclaw-bridge-set-tab-state", enabled });
+    if (!stateResult?.ok) throw new Error(stateResult?.error || "Could not save this tab's bridge state.");
     await reportStatus(
       enabled ? "Bridge open. Waiting for tagged assistant tasks." : "Bridge closed. New tasks will not be sent.",
       enabled ? "working" : "neutral"
@@ -357,8 +358,8 @@
     return false;
   });
 
-  chrome.storage.local.get(["bridgeRunning"]).then(saved => {
-    enabled = saved.bridgeRunning === true;
+  chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" }).then(saved => {
+    enabled = saved?.ok === true && saved.enabled === true;
     stateReady = true;
     if (enabled) seedHistory();
     if (pendingEnable !== null) {
@@ -377,14 +378,16 @@
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes.bridgeRunning && stateReady) {
-      enabled = changes.bridgeRunning.newValue === true;
+    if (area === "local" && changes.bridgeTabStates && stateReady) {
+      chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" }).then(saved => {
+        enabled = saved?.ok === true && saved.enabled === true;
       if (enabled) {
         seedHistory();
         handleContextWindowFull();
       } else {
         contextFullClickInProgress = false;
       }
+      }).catch(error => reportStatus("Could not refresh this tab's bridge state: " + error.message, "error"));
     }
   });
 
