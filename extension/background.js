@@ -245,6 +245,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         const target = matches[0];
         if (target.tabId === sourceTabId) throw new Error("A tab cannot ping itself.");
+        if (!(await isBridgeEnabledForTab(target.tabId))) {
+          throw new Error("The recipient Bridge is closed. Open it before sending a ping.");
+        }
         const sourceProfile = await getTabProfile(sourceTabId);
         const formattedMessage =
           "To: " + target.name + "\n" +
@@ -263,6 +266,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             message: formattedMessage
           })
         });
+        // Recheck after insertion to close the race with either tab's Bridge
+        // being closed while the network request was in flight.
+        const senderStillOpen = await isBridgeEnabledForTab(sourceTabId);
+        const recipientStillOpen = await isBridgeEnabledForTab(target.tabId);
+        if (!senderStillOpen || !recipientStillOpen) {
+          for (const tabId of [sourceTabId, target.tabId]) {
+            if (!(await isBridgeEnabledForTab(tabId))) {
+              try {
+                await apiRequest(
+                  "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(String(tabId)),
+                  { method: "DELETE" }
+                );
+              } catch (_) {
+                // Closing the Bridge still takes priority; its own close handler
+                // will also attempt queue cleanup.
+              }
+            }
+          }
+          throw new Error("A sender or recipient Bridge closed while the ping was being queued. The ping was cancelled.");
+        }
         sendResponse({ ok: true, ...created, targetTabId: target.tabId, targetName: target.name });
       } catch (error) {
         sendResponse({ ok: false, error: error.message });
