@@ -4,6 +4,7 @@
   if (window.__openClawBridgeLoaded) return;
   window.__openClawBridgeLoaded = true;
 
+  // ChatGPT's DOM varies by view and release, so support several known assistant-turn markers.
   const SELECTOR = [
     '[data-message-author-role="assistant"]',
     '[data-conversation-role="assistant"]',
@@ -27,6 +28,7 @@
   // ChatGPT can show a blocking "Context window full" panel. Start a fresh
   // summarized chat automatically by clicking that panel's own New chat button.
   // This watcher is independent of the OpenClaw Bridge's armed state.
+  // Match the full warning panel, not any unrelated button labelled "New chat".
   function visibleContextFullPanel() {
     const headings = Array.from(document.querySelectorAll("h1,h2,h3,[role='heading']"));
     const heading = headings.find(element =>
@@ -58,6 +60,7 @@
       contextFullClickInProgress = false;
       return;
     }
+    // Mutation and interval checks can fire together; allow only one click per visible panel.
     if (contextFullClickInProgress) return;
     contextFullClickInProgress = true;
     button.click();
@@ -79,6 +82,8 @@
   const historicalNodes = new WeakSet();
   const timers = new WeakMap();
 
+  // Mutation records may point at a turn wrapper or a nested message node.
+  // Normalize both shapes to the actual assistant message before tracking it.
   function normalize(node) {
     if (!(node instanceof Element)) return null;
     if (node.getAttribute("data-message-author-role") === "assistant") return node;
@@ -152,6 +157,8 @@
     return tasks;
   }
 
+  // Ignore messages already on screen when the user opens the Bridge.
+  // Only assistant turns added afterward are eligible for task extraction.
   function seedHistory() {
     for (const element of document.querySelectorAll(SELECTOR)) {
       const node = normalize(element);
@@ -163,6 +170,8 @@
     await chrome.storage.local.set({ bridgeLastStatus: { message, kind, ...extra } });
   }
 
+  // The popup can be clicked before storage finishes loading; defer that request
+  // so initialization cannot accidentally overwrite the user's latest choice.
   async function setEnabled(next) {
     if (!stateReady) {
       pendingEnable = next === true;
@@ -220,6 +229,8 @@
     );
   }
 
+  // ChatGPT renders controls asynchronously; poll briefly and fail with a useful message
+  // instead of assuming the composer or Send button is immediately available.
   async function waitFor(predicate, timeoutMs, failureMessage) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
@@ -352,6 +363,8 @@
       if (!enabled || historicalNodes.has(captureNode) || seenNodes.has(captureNode)) return;
       let lastText = getText(captureNode);
       if (!lastText) return;
+      // Wait until assistant text stops changing for several checks so we don't
+      // submit a partial <OpenClaw> block while ChatGPT is still streaming.
       let stableChecks = 0;
       while (enabled && stableChecks < REQUIRED_STABLE_CHECKS) {
         await sleep(STABILITY_INTERVAL_MS);
@@ -402,6 +415,8 @@
     element.querySelectorAll?.(SELECTOR).forEach(schedule);
   }
 
+  // Watch for new assistant turns; the periodic scan below catches UI updates
+  // that do not produce a useful mutation record.
   const observer = new MutationObserver(records => {
     if (!enabled || !stateReady) return;
     for (const record of records) {
