@@ -171,6 +171,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })();
     return true;
   }
+  if (message?.type === "openclaw-bridge-get-current-tab-id") {
+    sendResponse({ ok: Number.isInteger(sender.tab?.id), tabId: sender.tab?.id ?? null });
+    return false;
+  }
   if (message?.type === "openclaw-bridge-send-ping") {
     (async () => {
       try {
