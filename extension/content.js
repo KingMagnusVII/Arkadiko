@@ -380,7 +380,7 @@
       const composer = findComposer();
       if (!composer || composerText(composer).trim()) return;
       const saved = await chrome.storage.local.get(["endpoint", "token"]);
-      const endpoint = (saved.endpoint || "http://127.0.0.1:8765").replace(/\\/$/, "");
+      const endpoint = (saved.endpoint || "http://127.0.0.1:8765").replace(/\/$/, "");
       const token = (saved.token || "").trim();
       if (!token) return;
       const identity = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-current-tab-id" });
@@ -570,7 +570,7 @@
   const pingProcessed = new WeakMap();
   function extractPings(text) {
     const pings = [];
-    const matcher = /<ping\\s+([^>]+)>([\\s\\S]*?)<\\/ping>/gi;
+    const matcher = /<ping\s+([^>]+)>([\s\S]*?)<\/ping>/gi;
     let match;
     while ((match = matcher.exec(text)) !== null) {
       const targetName = (match[1] || "").trim().replace(/^["']|["']$/g, "");
