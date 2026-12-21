@@ -350,11 +350,21 @@
   }
 
   async function deliverPingToChat(messageText) {
+    const ensureBridgeOpen = async () => {
+      if (!stateReady || !enabled) throw new Error("Recipient Bridge closed; ping delivery cancelled.");
+      const state = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" });
+      if (!state?.ok || state.enabled !== true) {
+        enabled = false;
+        throw new Error("Recipient Bridge closed; ping delivery cancelled.");
+      }
+    };
+    await ensureBridgeOpen();
     if (generationActive()) throw new Error("Recipient ChatGPT is still generating.");
     const composer = await waitFor(
       findComposer, 8000,
       "Could not find the recipient ChatGPT message editor."
     );
+    await ensureBridgeOpen();
     if (composerText(composer).trim()) {
       throw new Error("Recipient composer contains a draft; ping remains queued.");
     }
@@ -364,7 +374,24 @@
       const button = findSendButton();
       return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
     }, 5000, "Ping was placed in the recipient composer but Send is unavailable.");
-    if (generationActive()) throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
+    // Closing the Bridge while waiting for the Send button must not submit
+    // the message. Remove only the text this delivery attempt inserted.
+    try {
+      await ensureBridgeOpen();
+    } catch (error) {
+      const current = findComposer();
+      if (current && composerText(current).trim() === String(messageText).trim()) {
+        setComposerText(current, "");
+      }
+      throw error;
+    }
+    if (generationActive()) {
+      const current = findComposer();
+      if (current && composerText(current).trim() === String(messageText).trim()) {
+        setComposerText(current, "");
+      }
+      throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
+    }
     send.click();
     await waitFor(() => {
       const current = findComposer();
