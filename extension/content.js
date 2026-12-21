@@ -18,9 +18,9 @@
     '[data-turn-key]:has([data-chatgpt-agent-turn-start])'
   ].join(',');
 
-  const DEBOUNCE_MS = 150;
-  const STABILITY_INTERVAL_MS = 250;
-  const REQUIRED_STABLE_CHECKS = 2;
+  const DEBOUNCE_MS = 100;
+  const STABILITY_INTERVAL_MS = 150;
+  const REQUIRED_STABLE_CHECKS = 1;
   const SCAN_INTERVAL_MS = 1200;
   const CONTEXT_FULL_SCAN_INTERVAL_MS = 1000;
   let contextFullClickInProgress = false;
@@ -244,7 +244,7 @@
     while (Date.now() < deadline) {
       const value = predicate();
       if (value) return value;
-      await sleep(120);
+      await sleep(60);
     }
     throw new Error(failureMessage);
   }
