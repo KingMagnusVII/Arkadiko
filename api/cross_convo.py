@@ -140,7 +140,7 @@ def create_cross_convo_router(
     async def complete_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
-        """Mark a reserved ping delivered after the Send click."""
+        """Delete a reserved ping after the recipient confirms delivery."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             row = db.execute(
@@ -151,13 +151,18 @@ def create_cross_convo_router(
                 raise HTTPException(status_code=404, detail="Ping was cancelled or removed from the queue.")
             if row["target_tab_id"] != body.tab_id:
                 raise HTTPException(status_code=403, detail="Only the recipient tab can complete this message.")
-            if row["status"] == "sending":
-                db.execute(
-                    """UPDATE cross_convo_messages
-                       SET status='delivered', delivered_at=?
-                       WHERE message_id=? AND status='sending'""",
-                    (utc_now(), message_id),
+            if row["status"] != "sending":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Only a reserved ping can be marked delivered.",
                 )
-        return {"message_id": message_id, "status": "delivered"}
+            # Delivery is the terminal state: once the recipient confirms that
+            # ChatGPT accepted the message, remove the queue record entirely.
+            db.execute(
+                """DELETE FROM cross_convo_messages
+                   WHERE message_id=? AND target_tab_id=? AND status='sending'""",
+                (message_id, body.tab_id),
+            )
+        return {"message_id": message_id, "status": "delivered", "deleted": True}
 
     return router
