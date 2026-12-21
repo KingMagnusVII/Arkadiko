@@ -359,7 +359,7 @@
     return { ok: true, submitted: true, confirmed: true };
   }
 
-  async function deliverPingToChat(messageText) {
+  async function deliverPingToChat(messageText, messageId, tabId) {
     const ensureBridgeOpen = async () => {
       if (!stateReady || !enabled) throw new Error("Recipient Bridge closed; ping delivery cancelled.");
       const state = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" });
@@ -402,15 +402,30 @@
       }
       throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
     }
-    // Submit exactly once. Retrying through a second mechanism after a
-    // delayed UI response can create duplicate user messages if the first
-    // click was accepted but the composer has not updated yet.
+    // Consume the queue item before clicking Send. If ChatGPT accepts the
+    // click but UI confirmation or a later network step fails, the inbox
+    // must not offer the same ping again. Favor at-most-once over retrying
+    // an uncertain submission.
+    const ack = await chrome.runtime.sendMessage({
+      type: "openclaw-bridge-ack-ping",
+      messageId,
+      tabId
+    });
+    if (!ack?.ok) {
+      const current = findComposer();
+      if (current && composerText(current).trim() === String(messageText).trim()) {
+        setComposerText(current, "");
+      }
+      throw new Error(ack?.error || "Could not reserve this ping for one-time delivery.");
+    }
+
+    // Never retry after this point: the queue item is consumed, so an
+    // uncertain Send result cannot create a duplicate.
     send.click();
     await waitFor(() => {
       const current = findComposer();
       return (current && !composerText(current).trim()) || generationActive();
-    }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping remains queued; check the conversation before retrying.");
-
+    }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping was consumed to prevent duplicate delivery; check the conversation.");
     return { ok: true };
   }
 
@@ -448,15 +463,7 @@
             enabled = false;
             break;
           }
-          await deliverPingToChat(item.message);
-          const ack = await chrome.runtime.sendMessage({
-            type: "openclaw-bridge-ack-ping",
-            messageId: item.message_id,
-            tabId: identity.tabId
-          });
-          if (!ack?.ok) {
-            throw new Error(ack?.error || "Message was sent, but the queue acknowledgement failed.");
-          }
+          await deliverPingToChat(item.message, item.message_id, identity.tabId);
         } catch (error) {
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
           break;
