@@ -183,7 +183,18 @@ For example, from a tab whose saved profile is `Main`, send a message to the tab
 <ping Research>Can you review the API changes and report any issues?</ping>
 ```
 
-The name after `ping` must match exactly one recipient tab's saved profile name (matching is case-insensitive), and profile names must be unique. To reply, the recipient uses the sender tab's profile name in a new assistant response. For example, the `Research` tab can send `<ping Main>Hi! I received your message.</ping>` to reply to `Main`. This supports back-and-forth communication, but replies are not automatic: ChatGPT must explicitly produce another ping tag.
+The name after `ping` must match exactly one recipient tab's saved profile name (matching is case-insensitive), and profile names must be unique.
+
+Every delivered ping is automatically prefixed with its routing information, using the saved profile names of both tabs. The recipient sees the message in this format:
+
+```text
+To: Research
+From: Main
+
+Can you review the API changes and report any issues?
+```
+
+The **To** line identifies the receiving tab, the **From** line identifies the sending tab, and the text after the blank line is the original message. You only write the message body inside the `<ping ...>` tag; the extension adds these headers automatically. To reply, the recipient uses the sender tab's profile name in a new assistant response. For example, the `Research` tab can send `<ping Main>Hi! I received your message.</ping>` to reply to `Main`. This supports back-and-forth communication, but replies are not automatic: ChatGPT must explicitly produce another ping tag.
 
 The extension queues each message in the local API's SQLite database. Each recipient tab polls its own inbox and submits queued messages into its ChatGPT conversation only when ChatGPT is not generating and its composer is empty. If the recipient is busy or has an existing draft, the message remains queued until the tab is available. Delivery is acknowledged after submission. Inbox polling and acknowledgements are routed through the extension background worker, which makes the local API requests with the extension's host permissions rather than relying on cross-origin requests from the ChatGPT page.
 
