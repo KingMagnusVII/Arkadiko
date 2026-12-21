@@ -246,16 +246,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             : "No open ChatGPT tab profile is named '" + targetName + "'.");
         }
         const target = matches[0];
-        if (target.tabId === sourceTabId) throw new Error("A tab cannot ping itself.");
-        if (!(await isBridgeEnabledForTab(target.tabId))) {
+        // Chrome storage can contain tab IDs serialized as strings by older
+        // profile records. Normalize before comparing: strict equality would
+        // let "123" and 123 pass the self-ping guard for the same browser tab.
+        const targetTabId = Number(target.tabId);
+        if (!Number.isInteger(targetTabId) || targetTabId < 0) {
+          throw new Error("The selected recipient profile has an invalid browser tab ID. Refresh the profile list.");
+        }
+        if (targetTabId === sourceTabId) {
+          throw new Error("A tab cannot ping itself. Choose a different ChatGPT tab profile.");
+        }
+        if (!(await isBridgeEnabledForTab(targetTabId))) {
           throw new Error("The recipient Bridge is closed. Open it before sending a ping.");
         }
         const sourceProfile = await getTabProfile(sourceTabId);
+        if (Number(sourceProfile.tabId) !== sourceTabId) {
+          throw new Error("The sender profile does not match the current browser tab.");
+        }
         const formattedMessage =
           "To: " + target.name + "\n" +
           "From: " + sourceProfile.name + "\n\n" +
           pingText;
-        const targetTab = await chrome.tabs.get(target.tabId);
+        const targetTab = await chrome.tabs.get(targetTabId);
         if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
           throw new Error("The recipient ChatGPT tab is no longer available.");
         }
@@ -263,7 +275,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           method: "POST",
           body: JSON.stringify({
             source_tab_id: sourceTabId,
-            target_tab_id: target.tabId,
+            target_tab_id: targetTabId,
             target_profile_name: target.name,
             message: formattedMessage
           })
@@ -271,7 +283,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Recheck after insertion to close the race with either tab's Bridge
         // being closed while the network request was in flight.
         const senderStillOpen = await isBridgeEnabledForTab(sourceTabId);
-        const recipientStillOpen = await isBridgeEnabledForTab(target.tabId);
+        const recipientStillOpen = await isBridgeEnabledForTab(targetTabId);
         if (!senderStillOpen || !recipientStillOpen) {
           for (const tabId of [sourceTabId, target.tabId]) {
             if (!(await isBridgeEnabledForTab(tabId))) {
@@ -288,7 +300,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           throw new Error("A sender or recipient Bridge closed while the ping was being queued. The ping was cancelled.");
         }
-        sendResponse({ ok: true, ...created, targetTabId: target.tabId, targetName: target.name });
+        sendResponse({ ok: true, ...created, targetTabId, targetName: target.name });
       } catch (error) {
         sendResponse({ ok: false, error: error.message });
       }
