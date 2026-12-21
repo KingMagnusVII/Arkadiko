@@ -341,6 +341,17 @@
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type === "openclaw-bridge-sync-tab-state") {
+      enabled = message.enabled === true;
+      if (enabled) {
+        seedHistory();
+        handleContextWindowFull();
+      } else {
+        contextFullClickInProgress = false;
+      }
+      sendResponse({ ok: true, enabled });
+      return false;
+    }
     if (message?.type === "openclaw-bridge-open") {
       setEnabled(true).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
       return true;
