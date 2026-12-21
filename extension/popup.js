@@ -122,6 +122,14 @@ async function ensureActiveProfile() {
     knownProfiles = { ...tabProfiles, [String(tab.id)]: profile };
     await chrome.storage.local.set({ tabProfiles: knownProfiles });
   }
+  // A newly registered tab starts explicitly closed. Preserve an existing
+  // open state; only initialize tabs that do not yet have a saved state.
+  const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
+  if (typeof bridgeTabStates[String(tab.id)] !== "boolean") {
+    await chrome.storage.local.set({
+      bridgeTabStates: { ...bridgeTabStates, [String(tab.id)]: false }
+    });
+  }
   activeProfile = profile;
   knownProfiles = { ...knownProfiles, [String(tab.id)]: profile };
   selectedProfile = profile;
