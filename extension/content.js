@@ -428,7 +428,7 @@
         const processed = processedTasks.get(captureNode) || new Set();
         for (let index = 0; index < tasks.length; index += 1) {
           const task = tasks[index];
-          const taskKey = index + "\\u0000" + task;
+          const taskKey = JSON.stringify([index, task]);
           if (processed.has(taskKey)) continue;
 
           const queuedAt = new Date().toISOString();
