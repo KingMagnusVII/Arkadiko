@@ -1,0 +1,92 @@
+"""Bridge tab-profile models, SQLite migration, and profile-scoped task routes.
+
+This module owns the API-side profile feature. Browser-side profile identity and
+report presentation remain in the extension.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import Any, Callable, ContextManager
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+
+class ProfileTaskFields(BaseModel):
+    """Optional profile metadata accepted with task submissions."""
+
+    profile_id: str = Field(default="default", min_length=1, max_length=64)
+    profile_name: str = Field(default="Default", min_length=1, max_length=80)
+    tab_id: int | None = Field(default=None, ge=0)
+
+    def profile_metadata(self) -> tuple[str, str, int | None]:
+        """Return normalized profile values for the task-ledger insert."""
+        return self.profile_id.strip(), self.profile_name.strip(), self.tab_id
+
+
+def ensure_profile_schema(db: sqlite3.Connection) -> None:
+    """Add profile columns to an existing task table without changing old rows."""
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+    migrations = {
+        "profile_id": (
+            "ALTER TABLE tasks ADD COLUMN "
+            "profile_id TEXT NOT NULL DEFAULT 'default'"
+        ),
+        "profile_name": (
+            "ALTER TABLE tasks ADD COLUMN "
+            "profile_name TEXT NOT NULL DEFAULT 'Default'"
+        ),
+        "tab_id": "ALTER TABLE tasks ADD COLUMN tab_id INTEGER",
+    }
+    for column, statement in migrations.items():
+        if column not in columns:
+            db.execute(statement)
+
+
+def create_profile_router(
+    db_connection: Callable[[], ContextManager[sqlite3.Connection]],
+    task_record: Callable[[sqlite3.Row], dict[str, Any]],
+    require_token: Callable[..., None],
+) -> APIRouter:
+    """Build authenticated task-list routes with optional profile filtering."""
+    router = APIRouter()
+
+    @router.get("/v1/tasks", dependencies=[Depends(require_token)])
+    async def list_tasks(
+        profile_id: str | None = Query(default=None, max_length=64),
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[dict[str, Any]]:
+        """List recent tasks, optionally restricted to one tab profile."""
+        with db_connection() as db:
+            if profile_id:
+                rows = db.execute(
+                    "SELECT * FROM tasks WHERE profile_id=? "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (profile_id, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+        return [task_record(row) for row in rows]
+
+    @router.get(
+        "/v1/profiles/{profile_id}/tasks",
+        dependencies=[Depends(require_token)],
+    )
+    async def list_profile_tasks(
+        profile_id: str,
+        limit: int = Query(default=100, ge=1, le=500),
+    ) -> list[dict[str, Any]]:
+        """Return only tasks and outputs belonging to the requested profile."""
+        with db_connection() as db:
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE profile_id=? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (profile_id, limit),
+            ).fetchall()
+        return [task_record(row) for row in rows]
+
+    return router
