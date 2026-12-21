@@ -1,15 +1,15 @@
-# Unit tests for OpenClaw JSON-output parsing. They do not start FastAPI or launch OpenClaw.
+# Unit tests for OpenClaw JSON-output parsing and tab-profile persistence.
 
+import sqlite3
 import unittest
 
-from main import extract_agent_output
+from main import TaskRequest, ensure_task_schema, extract_agent_output
 
 
 class AgentOutputTests(unittest.TestCase):
-    """Verify that the CLI output parser supports the response shapes we expect."""
+    """Verify that CLI output parsing supports the response shapes we expect."""
 
     def test_extracts_final_text_from_json_envelope(self):
-        # The explicit final field takes priority over the payload list.
         text, error = extract_agent_output(
             '{"ok":true,"final":"Hi Bye World","payloads":[{"text":"Hi Bye World"}]}'
         )
@@ -17,7 +17,6 @@ class AgentOutputTests(unittest.TestCase):
         self.assertIsNone(error)
 
     def test_extracts_payload_text_when_final_is_missing(self):
-        # If final is absent, individual payload text entries are joined in order.
         text, error = extract_agent_output(
             '{"ok":true,"payloads":[{"text":"first"},{"text":"second"}]}'
         )
@@ -25,7 +24,6 @@ class AgentOutputTests(unittest.TestCase):
         self.assertIsNone(error)
 
     def test_reports_structured_agent_error(self):
-        # The parser should preserve the error message returned by the agent.
         text, error = extract_agent_output(
             '{"ok":false,"final":"Task failed","error":{"message":"Node unavailable"}}'
         )
@@ -33,12 +31,64 @@ class AgentOutputTests(unittest.TestCase):
         self.assertEqual(error, "Node unavailable")
 
     def test_preserves_non_json_stdout(self):
-        # Plain output remains valid when the CLI does not return a JSON envelope.
         text, error = extract_agent_output("plain output")
         self.assertEqual(text, "plain output")
         self.assertIsNone(error)
 
 
+class TabProfileTests(unittest.TestCase):
+    """Verify task metadata stays scoped to the originating browser tab."""
+
+    def test_task_request_accepts_profile_metadata(self):
+        request = TaskRequest(
+            task="Run tests",
+            profile_id="tab-profile-123",
+            profile_name="Work account",
+            tab_id=42,
+        )
+        self.assertEqual(request.profile_id, "tab-profile-123")
+        self.assertEqual(request.profile_name, "Work account")
+        self.assertEqual(request.tab_id, 42)
+
+    def test_task_request_keeps_backward_compatible_defaults(self):
+        request = TaskRequest(task="Run tests")
+        self.assertEqual(request.profile_id, "default")
+        self.assertEqual(request.profile_name, "Default")
+        self.assertIsNone(request.tab_id)
+
+    def test_schema_migrates_existing_task_table(self):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        db.execute(
+            """CREATE TABLE tasks (
+                task_id TEXT PRIMARY KEY, task TEXT NOT NULL, status TEXT NOT NULL,
+                created_at TEXT NOT NULL, started_at TEXT, completed_at TEXT,
+                stdout TEXT, stderr TEXT, exit_code INTEGER, error TEXT
+            )"""
+        )
+        db.execute(
+            "INSERT INTO tasks(task_id, task, status, created_at) VALUES ('old', 'legacy', 'completed', 'now')"
+        )
+
+        ensure_task_schema(db)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+        row = db.execute("SELECT profile_id, profile_name, tab_id FROM tasks WHERE task_id='old'").fetchone()
+
+        self.assertTrue({"profile_id", "profile_name", "tab_id"}.issubset(columns))
+        self.assertEqual(row["profile_id"], "default")
+        self.assertEqual(row["profile_name"], "Default")
+        self.assertIsNone(row["tab_id"])
+        db.close()
+
+    def test_schema_creation_is_idempotent(self):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        ensure_task_schema(db)
+        ensure_task_schema(db)
+        columns = [row["name"] for row in db.execute("PRAGMA table_info(tasks)")]
+        self.assertEqual(columns.count("profile_id"), 1)
+        db.close()
+
+
 if __name__ == "__main__":
-    # Also supports direct execution with: python -m unittest -v test_main.py
     unittest.main()
