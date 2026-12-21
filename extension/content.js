@@ -402,40 +402,15 @@
       }
       throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
     }
-    // Use the composer-bound Send control first. Some ChatGPT builds handle
-    // the button's click path but ignore a programmatic form requestSubmit;
-    // other builds do the reverse. Try one, verify the editor reacts, then
-    // use the form submit path only if the draft is still present.
+    // Submit exactly once. Retrying through a second mechanism after a
+    // delayed UI response can create duplicate user messages if the first
+    // click was accepted but the composer has not updated yet.
     send.click();
-    const submittedAfterClick = await (async () => {
-      try {
-        await waitFor(() => {
-          const current = findComposer();
-          return (current && !composerText(current).trim()) || generationActive();
-        }, 1800, "Send click did not submit the ping.");
-        return true;
-      } catch (_) {
-        return false;
-      }
-    })();
-
-    if (!submittedAfterClick) {
-      await ensureBridgeOpen();
-      const current = findComposer();
-      if (!current || composerText(current).trim() !== String(messageText).trim()) {
-        throw new Error("The composer changed before the fallback submit; ping was not retried.");
-      }
-      const form = composer.closest("form");
-      if (!form || typeof form.requestSubmit !== "function") {
-        throw new Error("ChatGPT's Send control did not submit the ping, and its composer form is unavailable.");
-      }
-      form.requestSubmit();
-    }
-
     await waitFor(() => {
       const current = findComposer();
       return (current && !composerText(current).trim()) || generationActive();
-    }, 10000, "ChatGPT did not confirm ping submission; the message remains queued.");
+    }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping remains queued; check the conversation before retrying.");
+
     return { ok: true };
   }
 
