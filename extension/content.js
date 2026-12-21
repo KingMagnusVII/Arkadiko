@@ -154,13 +154,6 @@
 
       const childText = Array.from(current.childNodes, readNode).join("");
       if (tag === "openclaw") return `<OpenClaw>${childText}</OpenClaw>`;
-      if (tag === "ping") {
-        const attributes = Array.from(current.attributes || [])
-          .map(attribute => attribute.name + (attribute.value ? "=" + attribute.value : ""))
-          .join(" ");
-        return `<ping ${attributes}>${childText}</ping>`;
-      }
-
       const blockTags = new Set([
         "address", "article", "blockquote", "div", "h1", "h2", "h3", "h4",
         "li", "ol", "p", "pre", "section", "ul"
@@ -628,19 +621,14 @@
   const pingProcessed = new WeakMap();
   function extractPings(text) {
     const pings = [];
-    // Preferred visible-text syntax avoids ChatGPT interpreting ping markers as HTML:
-    // $ping Target$Message$/ping$. Keep legacy <ping> parsing for older prompts.
-    const patterns = [
-      /\$ping\s+([^$]+)\$([\s\S]*?)\$\/ping\$/gi,
-      /<ping\s+([^>]+)>([\s\S]*?)<\/ping>/gi
-    ];
-    for (const matcher of patterns) {
-      let match;
-      while ((match = matcher.exec(text)) !== null) {
-        const targetName = (match[1] || "").trim().replace(/^["']|["']$/g, "");
-        const message = (match[2] || "").trim();
-        if (targetName && message) pings.push({ targetName, message });
-      }
+    // The only supported cross-chat ping syntax is visible plain text:
+    // $ping Target$Message$/ping$.
+    const matcher = /\$ping\s+([^$]+)\$([\s\S]*?)\$\/ping\$/gi;
+    let match;
+    while ((match = matcher.exec(text)) !== null) {
+      const targetName = (match[1] || "").trim().replace(/^["']|["']$/g, "");
+      const message = (match[2] || "").trim();
+      if (targetName && message) pings.push({ targetName, message });
     }
     return pings;
   }
