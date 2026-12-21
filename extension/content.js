@@ -139,7 +139,28 @@
       '[data-conversation-role="assistant"] .prose,.markdown.prose'
     );
     const source = content || node;
-    return (source.innerText || source.textContent || "").replace(/\u00a0/g, " ").trim();
+
+    // ChatGPT may parse inline <OpenClaw> tags as real custom HTML elements.
+    // innerText/textContent then omit the tag names, so rebuild those boundaries
+    // while preserving the surrounding paragraph text for the normal tag regex.
+    function readNode(current) {
+      if (current.nodeType === Node.TEXT_NODE) return current.nodeValue || "";
+      if (current.nodeType !== Node.ELEMENT_NODE) return "";
+
+      const tag = current.tagName.toLowerCase();
+      if (tag === "br") return "\\n";
+
+      const childText = Array.from(current.childNodes, readNode).join("");
+      if (tag === "openclaw") return `<OpenClaw>${childText}</OpenClaw>`;
+
+      const blockTags = new Set([
+        "address", "article", "blockquote", "div", "h1", "h2", "h3", "h4",
+        "li", "ol", "p", "pre", "section", "ul"
+      ]);
+      return blockTags.has(tag) ? `\\n${childText}\\n` : childText;
+    }
+
+    return readNode(source).replace(/\\u00a0/g, " ").replace(/\\n{3,}/g, "\\n\\n").trim();
   }
 
   function generationActive() {
