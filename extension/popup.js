@@ -194,7 +194,7 @@ openButton.addEventListener("click", async () => {
     await sendBridgeCommand("openclaw-bridge-open");
     await chrome.storage.local.set({ bridgeRunning: true });
     paintBridgeOpen(true);
-    setStatus("Bridge open for profile “" + activeProfile.name + "”.", "working");
+    setStatus("Bridge open for current tab profile “" + activeProfile.name + "”.", "working");
   } catch (error) {
     setStatus(error.message, "error");
   }
