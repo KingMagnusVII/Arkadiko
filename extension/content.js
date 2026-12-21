@@ -83,9 +83,10 @@
   let enabled = false;
   let stateReady = false;
   let pendingEnable = null;
-  const seenNodes = new WeakSet();
   const historicalNodes = new WeakSet();
   const timers = new WeakMap();
+  const processingNodes = new WeakSet();
+  const processedTasks = new WeakMap();
 
   // Mutation records may point at a turn wrapper or a nested message node.
   // Normalize both shapes to the actual assistant message before tracking it.
@@ -165,6 +166,7 @@
 
   function generationActive() {
     return Array.from(document.querySelectorAll("button")).some(button => {
+      if (!isVisible(button)) return false;
       const label = (button.getAttribute("aria-label") || "").toLowerCase();
       const testId = (button.getAttribute("data-testid") || "").toLowerCase();
       const text = (button.innerText || button.textContent || "").trim().toLowerCase();
@@ -390,51 +392,64 @@
     if (!enabled || !stateReady || !(node instanceof Element)) return;
     const captureNode = normalize(node);
     if (!captureNode || (!isAssistant(captureNode, captureNode) && !isAssistant(node, node)) ||
-        historicalNodes.has(captureNode) || seenNodes.has(captureNode)) return;
+        historicalNodes.has(captureNode) || processingNodes.has(captureNode)) return;
     const previous = timers.get(captureNode);
     if (previous) clearTimeout(previous);
     const timer = setTimeout(async () => {
-      if (!enabled || historicalNodes.has(captureNode) || seenNodes.has(captureNode)) return;
-      let lastText = getText(captureNode);
-      if (!lastText) return;
-      // Wait until assistant text stops changing for several checks so we don't
-      // submit a partial <OpenClaw> block while ChatGPT is still streaming.
-      let stableChecks = 0;
-      while (enabled && stableChecks < REQUIRED_STABLE_CHECKS) {
-        await sleep(STABILITY_INTERVAL_MS);
-        if (!enabled || historicalNodes.has(captureNode) || seenNodes.has(captureNode)) return;
-        const currentText = getText(captureNode);
-        if (generationActive() || currentText !== lastText) {
-          lastText = currentText;
-          stableChecks = 0;
-        } else {
-          stableChecks += 1;
+      if (!enabled || historicalNodes.has(captureNode) || processingNodes.has(captureNode)) return;
+      processingNodes.add(captureNode);
+      try {
+        let lastText = getText(captureNode);
+        if (!lastText) return;
+
+        // Keep checking while generation is active or the message is still changing.
+        // A missing/hidden Stop button must not cause a partial message to be finalized.
+        let stableChecks = 0;
+        while (enabled && stableChecks < REQUIRED_STABLE_CHECKS) {
+          await sleep(STABILITY_INTERVAL_MS);
+          if (!enabled || historicalNodes.has(captureNode)) return;
+          const currentText = getText(captureNode);
+          if (generationActive() || currentText !== lastText) {
+            lastText = currentText;
+            stableChecks = 0;
+          } else {
+            stableChecks += 1;
+          }
         }
-      }
-      if (!enabled || generationActive()) return;
-      const completeText = getText(captureNode);
-      if (!completeText) return;
-      const tasks = extractTasks(completeText);
-      seenNodes.add(captureNode);
-      if (!tasks.length) {
-        await reportStatus("New assistant message captured; no <OpenClaw> task tag found.", "completed");
-        return;
-      }
-      for (const task of tasks) {
-        const queuedAt = new Date().toISOString();
-        await chrome.storage.local.set({
-          bridgeQueuedTask: { task, queuedAt, sourceText: completeText },
-          bridgeLastResult: null,
-          bridgeLastStatus: { message: "Detected <OpenClaw> task tag. Sending to local OpenClaw.", kind: "queued" }
-        });
-        try {
-          const response = await chrome.runtime.sendMessage({
-            type: "openclaw-bridge-submit-task", task
+        if (!enabled || generationActive()) return;
+
+        const completeText = getText(captureNode);
+        if (!completeText) return;
+        const tasks = extractTasks(completeText);
+        if (!tasks.length) return;
+
+        // Track successful submissions per task occurrence, not per DOM node.
+        // If ChatGPT reuses a message node and appends the tag later, it is retried.
+        const processed = processedTasks.get(captureNode) || new Set();
+        for (let index = 0; index < tasks.length; index += 1) {
+          const task = tasks[index];
+          const taskKey = index + "\\u0000" + task;
+          if (processed.has(taskKey)) continue;
+
+          const queuedAt = new Date().toISOString();
+          await chrome.storage.local.set({
+            bridgeQueuedTask: { task, queuedAt, sourceText: completeText },
+            bridgeLastResult: null,
+            bridgeLastStatus: { message: "Detected <OpenClaw> task tag. Sending to local OpenClaw.", kind: "queued" }
           });
-          if (!response?.ok) throw new Error(response?.error || "Task submission failed.");
-        } catch (error) {
-          await reportStatus("Could not send task to OpenClaw: " + error.message, "error");
+          try {
+            const response = await chrome.runtime.sendMessage({
+              type: "openclaw-bridge-submit-task", task
+            });
+            if (!response?.ok) throw new Error(response?.error || "Task submission failed.");
+            processed.add(taskKey);
+            processedTasks.set(captureNode, processed);
+          } catch (error) {
+            await reportStatus("Could not send task to OpenClaw: " + error.message, "error");
+          }
         }
+      } finally {
+        processingNodes.delete(captureNode);
       }
     }, DEBOUNCE_MS);
     timers.set(captureNode, timer);
