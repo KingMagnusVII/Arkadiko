@@ -216,9 +216,12 @@
     }
     const stateResult = await chrome.runtime.sendMessage({ type: "openclaw-bridge-set-tab-state", enabled });
     if (!stateResult?.ok) throw new Error(stateResult?.error || "Could not save this tab's bridge state.");
+    const closeStatus = stateResult.queueClearError
+      ? "Bridge closed, but queued pings could not be cleared: " + stateResult.queueClearError
+      : "Bridge closed. Cleared " + (stateResult.clearedPingCount || 0) + " queued ping(s).";
     await reportStatus(
-      enabled ? "Bridge open. Waiting for tagged assistant tasks." : "Bridge closed. New tasks will not be sent.",
-      enabled ? "working" : "neutral"
+      enabled ? "Bridge open. Waiting for tagged assistant tasks." : closeStatus,
+      enabled ? "working" : (stateResult.queueClearError ? "error" : "neutral")
     );
     return { ok: true, enabled };
   }
