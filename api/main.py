@@ -1,4 +1,4 @@
-""""Local FastAPI relay between the browser extension and the OpenClaw agent CLI.
+"""Local FastAPI relay between the browser extension and the OpenClaw agent CLI.
 
 The module owns task validation, bearer-token authentication, SQLite persistence,
 task forwarding, subprocess execution, timeout handling, and result retrieval.
