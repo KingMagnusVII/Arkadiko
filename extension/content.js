@@ -402,19 +402,40 @@
       }
       throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
     }
-    // Submit through the composer-owned form so the site's normal submit
-    // handler runs; clicking a page-wide or detached button can leave text
-    // sitting in the editor without creating a user turn.
-    const form = composer.closest("form");
-    if (form && typeof form.requestSubmit === "function") {
-      form.requestSubmit(send);
-    } else {
-      send.click();
+    // Use the composer-bound Send control first. Some ChatGPT builds handle
+    // the button's click path but ignore a programmatic form requestSubmit;
+    // other builds do the reverse. Try one, verify the editor reacts, then
+    // use the form submit path only if the draft is still present.
+    send.click();
+    const submittedAfterClick = await (async () => {
+      try {
+        await waitFor(() => {
+          const current = findComposer();
+          return (current && !composerText(current).trim()) || generationActive();
+        }, 1800, "Send click did not submit the ping.");
+        return true;
+      } catch (_) {
+        return false;
+      }
+    })();
+
+    if (!submittedAfterClick) {
+      await ensureBridgeOpen();
+      const current = findComposer();
+      if (!current || composerText(current).trim() !== String(messageText).trim()) {
+        throw new Error("The composer changed before the fallback submit; ping was not retried.");
+      }
+      const form = composer.closest("form");
+      if (!form || typeof form.requestSubmit !== "function") {
+        throw new Error("ChatGPT's Send control did not submit the ping, and its composer form is unavailable.");
+      }
+      form.requestSubmit();
     }
+
     await waitFor(() => {
       const current = findComposer();
       return (current && !composerText(current).trim()) || generationActive();
-    }, 10000, "ChatGPT did not submit the ping; its text may still be in the composer.");
+    }, 10000, "ChatGPT did not confirm ping submission; the message remains queued.");
     return { ok: true };
   }
 
