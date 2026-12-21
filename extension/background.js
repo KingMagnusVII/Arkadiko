@@ -222,6 +222,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         const target = matches[0];
         if (target.tabId === sourceTabId) throw new Error("A tab cannot ping itself.");
+        const sourceProfile = await getTabProfile(sourceTabId);
+        const formattedMessage =
+          "To: " + target.name + "\\n" +
+          "From: " + sourceProfile.name + "\\n\\n" +
+          pingText;
         const targetTab = await chrome.tabs.get(target.tabId);
         if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
           throw new Error("The recipient ChatGPT tab is no longer available.");
@@ -232,7 +237,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             source_tab_id: sourceTabId,
             target_tab_id: target.tabId,
             target_profile_name: target.name,
-            message: pingText
+            message: formattedMessage
           })
         });
         sendResponse({ ok: true, ...created, targetTabId: target.tabId, targetName: target.name });
