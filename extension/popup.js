@@ -117,10 +117,8 @@ async function ensureActiveProfile() {
   knownProfiles = { ...knownProfiles, [String(tab.id)]: profile };
   selectedProfile = profile;
   renderProfileOptions();
-  profileSelect.value = profile.id;
   profileInput.disabled = false;
-  profileSelect.disabled = false;
-  profileInput.value = profile.name;
+  profileInput.value = profile.name || "ChatGPT";
   profileMeta.textContent = "Profile ID " + profile.id.slice(0, 8) + "… · bound to browser tab " + tab.id;
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
