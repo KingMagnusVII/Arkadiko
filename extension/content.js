@@ -259,16 +259,19 @@
     return "value" in composer ? String(composer.value || "") : String(composer.innerText || composer.textContent || "");
   }
 
-  function findSendButton() {
-    const candidates = Array.from(document.querySelectorAll(
-      'button[data-testid="send-button"],' +
-      'button[aria-label="Send prompt"],' +
-      'button[aria-label^="Send"],' +
-      'form button[type="submit"]'
-    ));
-    // ChatGPT can leave hidden/disabled composer buttons in the DOM. Select
-    // the visible, enabled control rather than trusting the first DOM match.
-    return candidates.find(button =>
+  function findSendButton(composer = findComposer()) {
+    // Bind the Send control to the exact form that owns this composer. A
+    // page-wide query can pick an unrelated visible Send button.
+    const form = composer?.closest("form");
+    const scope = form || composer?.parentElement || document;
+    const selectors = [
+      'button[data-testid="send-button"]',
+      'button[aria-label="Send prompt"]',
+      'button[aria-label^="Send"]',
+      'button[type="submit"]'
+    ];
+    const candidates = selectors.flatMap(selector => Array.from(scope.querySelectorAll(selector)));
+    return [...new Set(candidates)].find(button =>
       isVisible(button) &&
       !button.disabled &&
       button.getAttribute("aria-disabled") !== "true"
@@ -333,8 +336,8 @@
 
     setComposerText(composer, text);
     const send = await waitFor(() => {
-      const button = findSendButton();
-      return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
+      const button = findSendButton(composer);
+      return button || null;
     }, 5000, "The report is in ChatGPT's composer, but its Send button never became available.");
 
     send.click();
@@ -399,11 +402,19 @@
       }
       throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
     }
-    send.click();
+    // Submit through the composer-owned form so the site's normal submit
+    // handler runs; clicking a page-wide or detached button can leave text
+    // sitting in the editor without creating a user turn.
+    const form = composer.closest("form");
+    if (form && typeof form.requestSubmit === "function") {
+      form.requestSubmit(send);
+    } else {
+      send.click();
+    }
     await waitFor(() => {
       const current = findComposer();
       return (current && !composerText(current).trim()) || generationActive();
-    }, 10000, "ChatGPT did not confirm that it accepted the ping.");
+    }, 10000, "ChatGPT did not submit the ping; its text may still be in the composer.");
     return { ok: true };
   }
 
