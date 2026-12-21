@@ -1,5 +1,4 @@
-# Unit tests for the pure prompt-building and OpenClaw JSON-output parsing helpers.
-# These tests do not start FastAPI, create task rows, or launch an OpenClaw subprocess.
+# Unit tests for OpenClaw JSON-output parsing. They do not start FastAPI or launch OpenClaw.
 
 import unittest
 
