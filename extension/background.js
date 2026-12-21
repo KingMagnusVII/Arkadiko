@@ -285,7 +285,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const senderStillOpen = await isBridgeEnabledForTab(sourceTabId);
         const recipientStillOpen = await isBridgeEnabledForTab(targetTabId);
         if (!senderStillOpen || !recipientStillOpen) {
-          for (const tabId of [sourceTabId, target.tabId]) {
+          for (const tabId of [sourceTabId, targetTabId]) {
             if (!(await isBridgeEnabledForTab(tabId))) {
               try {
                 await apiRequest(
