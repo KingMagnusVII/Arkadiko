@@ -106,6 +106,7 @@ async function ensureActiveProfile() {
       renderProfileOptions();
       const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
       renderLatest(saved);
+      await refreshActiveBridgeState();
     } else {
       profileInput.value = "";
       profileMeta.textContent = "Open ChatGPT in a tab to create its first profile.";
@@ -130,6 +131,12 @@ async function ensureActiveProfile() {
   profileMeta.textContent = "TAB " + tab.id;
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
+  await refreshActiveBridgeState();
+}
+
+async function refreshActiveBridgeState() {
+  const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
+  paintBridgeOpen(activeTabId != null && bridgeTabStates[String(activeTabId)] === true);
 }
 
 function renderProfileOptions() {
@@ -251,14 +258,14 @@ document.querySelector(".actions").before(profileSection);
 async function restore() {
   try {
     const saved = await chrome.storage.local.get([
-      "endpoint", "token", "bridgeRunning", "bridgeLastStatus"
+      "endpoint", "token", "bridgeLastStatus"
     ]);
     endpointInput.value = saved.endpoint || "http://127.0.0.1:8765";
     tokenInput.value = saved.token || "";
     restoreComplete = true;
-    paintBridgeOpen(saved.bridgeRunning === true);
     await ensureActiveProfile();
-    setStatus(saved.bridgeLastStatus?.message || (saved.bridgeRunning ? "Bridge is open." : "Bridge is closed."), saved.bridgeLastStatus?.kind);
+    await refreshActiveBridgeState();
+    setStatus(saved.bridgeLastStatus?.message || "Bridge state loaded for this tab.", saved.bridgeLastStatus?.kind);
   } catch (error) {
     setStatus("Could not load settings: " + error.message, "error");
   }
@@ -290,7 +297,6 @@ openButton.addEventListener("click", async () => {
     await persistSettings();
     if (selectedProfile?.id === activeProfile?.id) await saveSelectedProfile();
     await sendBridgeCommand("openclaw-bridge-open");
-    await chrome.storage.local.set({ bridgeRunning: true });
     paintBridgeOpen(true);
     setStatus("Bridge open for current tab profile “" + activeProfile.name + "”.", "working");
   } catch (error) {
@@ -302,8 +308,7 @@ closeButton.addEventListener("click", async () => {
   try {
     await sendBridgeCommand("openclaw-bridge-close");
     await chrome.storage.local.set({
-      bridgeRunning: false,
-      bridgeLastStatus: { message: "Bridge closed. New tagged tasks will not be handed off.", kind: "neutral" }
+      bridgeLastStatus: { message: "Bridge closed for this tab. New tagged tasks will not be handed off here.", kind: "neutral" }
     });
     paintBridgeOpen(false);
     setStatus("Bridge closed.");
@@ -366,7 +371,7 @@ deleteReportButton.addEventListener("click", async () => {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  if (changes.bridgeRunning) paintBridgeOpen(changes.bridgeRunning.newValue === true);
+  if (changes.bridgeTabStates) refreshActiveBridgeState().catch(error => setStatus(error.message, "error"));
   if (changes.bridgeLastStatus?.newValue) {
     setStatus(changes.bridgeLastStatus.newValue.message, changes.bridgeLastStatus.newValue.kind);
   }
