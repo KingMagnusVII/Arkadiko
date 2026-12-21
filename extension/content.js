@@ -154,6 +154,12 @@
 
       const childText = Array.from(current.childNodes, readNode).join("");
       if (tag === "openclaw") return `<OpenClaw>${childText}</OpenClaw>`;
+      if (tag === "ping") {
+        const attributes = Array.from(current.attributes || [])
+          .map(attribute => attribute.name + (attribute.value ? "=" + attribute.value : ""))
+          .join(" ");
+        return `<ping ${attributes}>${childText}</ping>`;
+      }
 
       const blockTags = new Set([
         "address", "article", "blockquote", "div", "h1", "h2", "h3", "h4",
@@ -340,6 +346,77 @@
     return { ok: true, submitted: true, confirmed: true };
   }
 
+  async function deliverPingToChat(messageText) {
+    if (generationActive()) throw new Error("Recipient ChatGPT is still generating.");
+    const composer = await waitFor(
+      findComposer, 8000,
+      "Could not find the recipient ChatGPT message editor."
+    );
+    if (composerText(composer).trim()) {
+      throw new Error("Recipient composer contains a draft; ping remains queued.");
+    }
+    if (generationActive()) throw new Error("Recipient ChatGPT became busy.");
+    setComposerText(composer, messageText);
+    const send = await waitFor(() => {
+      const button = findSendButton();
+      return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
+    }, 5000, "Ping was placed in the recipient composer but Send is unavailable.");
+    if (generationActive()) throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
+    send.click();
+    await waitFor(() => {
+      const current = findComposer();
+      return (current && !composerText(current).trim()) || generationActive();
+    }, 10000, "ChatGPT did not confirm that it accepted the ping.");
+    return { ok: true };
+  }
+
+  // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
+  // an unfinished draft leave messages queued for a later poll.
+  let pingInboxPollInProgress = false;
+  async function pollPingInbox() {
+    if (pingInboxPollInProgress || generationActive()) return;
+    pingInboxPollInProgress = true;
+    try {
+      const composer = findComposer();
+      if (!composer || composerText(composer).trim()) return;
+      const saved = await chrome.storage.local.get(["endpoint", "token"]);
+      const endpoint = (saved.endpoint || "http://127.0.0.1:8765").replace(/\\/$/, "");
+      const token = (saved.token || "").trim();
+      if (!token) return;
+      const response = await fetch(endpoint + "/v1/cross-convo/inbox?tab_id=" +
+        encodeURIComponent(String((await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" })).tabId ?? "")), {
+        headers: { "Authorization": "Bearer " + token }
+      });
+      if (!response.ok) return;
+      const inbox = await response.json();
+      for (const item of inbox) {
+        if (generationActive()) break;
+        const currentComposer = findComposer();
+        if (!currentComposer || composerText(currentComposer).trim()) break;
+        try {
+          await deliverPingToChat(item.message);
+          const ack = await fetch(endpoint + "/v1/cross-convo/messages/" +
+            encodeURIComponent(item.message_id) + "/ack", {
+            method: "POST",
+            headers: {
+              "Authorization": "Bearer " + token,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ tab_id: item.target_tab_id })
+          });
+          if (!ack.ok) throw new Error("Message was sent, but the queue acknowledgement failed.");
+        } catch (error) {
+          await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
+          break;
+        }
+      }
+    } catch (error) {
+      await reportStatus("Could not check cross-chat inbox: " + error.message, "error");
+    } finally {
+      pingInboxPollInProgress = false;
+    }
+  }
+
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "openclaw-bridge-sync-tab-state") {
       enabled = message.enabled === true;
@@ -484,4 +561,89 @@
   setInterval(() => {
     if (enabled && stateReady) document.querySelectorAll(SELECTOR).forEach(schedule);
   }, SCAN_INTERVAL_MS);
+
+  // Cross-tab pings are independent of the OpenClaw task bridge's Open/Close switch.
+  const pingHistoricalNodes = new WeakSet();
+  const pingTimers = new WeakMap();
+  const pingProcessed = new WeakMap();
+  function extractPings(text) {
+    const pings = [];
+    const matcher = /<ping\\s+([^>]+)>([\\s\\S]*?)<\\/ping>/gi;
+    let match;
+    while ((match = matcher.exec(text)) !== null) {
+      const targetName = (match[1] || "").trim().replace(/^["']|["']$/g, "");
+      const message = (match[2] || "").trim();
+      if (targetName && message) pings.push({ targetName, message });
+    }
+    return pings;
+  }
+  function schedulePings(element) {
+    const node = normalize(element);
+    if (!node || !isAssistant(node, element) || pingHistoricalNodes.has(node)) return;
+    const prior = pingTimers.get(node);
+    if (prior) clearTimeout(prior);
+    const timer = setTimeout(async () => {
+      let lastText = getText(node);
+      if (!lastText) return;
+      let stableChecks = 0;
+      while (stableChecks < REQUIRED_STABLE_CHECKS) {
+        await sleep(STABILITY_INTERVAL_MS);
+        const currentText = getText(node);
+        if (generationActive() || currentText !== lastText) {
+          lastText = currentText;
+          stableChecks = 0;
+        } else {
+          stableChecks += 1;
+        }
+      }
+      if (generationActive()) return;
+      const pings = extractPings(getText(node));
+      const processed = pingProcessed.get(node) || new Set();
+      for (let index = 0; index < pings.length; index += 1) {
+        const ping = pings[index];
+        const key = JSON.stringify([index, ping.targetName, ping.message]);
+        if (processed.has(key)) continue;
+        const result = await chrome.runtime.sendMessage({
+          type: "openclaw-bridge-send-ping",
+          targetName: ping.targetName,
+          message: ping.message
+        });
+        if (result?.ok) {
+          processed.add(key);
+          pingProcessed.set(node, processed);
+          await reportStatus("Ping queued for " + result.targetName + " (message " + result.message_id + ").", "queued");
+        } else {
+          await reportStatus("Could not queue ping to " + ping.targetName + ": " +
+            (result?.error || "Unknown error."), "error");
+        }
+      }
+    }, DEBOUNCE_MS);
+    pingTimers.set(node, timer);
+  }
+  for (const element of document.querySelectorAll(SELECTOR)) {
+    const node = normalize(element);
+    if (node) pingHistoricalNodes.add(node);
+  }
+  const pingObserver = new MutationObserver(records => {
+    for (const record of records) {
+      const element = record.target instanceof Element ? record.target : record.target?.parentElement;
+      if (!element) continue;
+      const ancestor = element.closest?.(SELECTOR);
+      if (ancestor) schedulePings(ancestor);
+      if (element.matches?.(SELECTOR)) schedulePings(element);
+      element.querySelectorAll?.(SELECTOR).forEach(schedulePings);
+      if (record.type === "childList") record.addedNodes.forEach(added => {
+        if (!(added instanceof Element)) return;
+        if (added.matches?.(SELECTOR)) schedulePings(added);
+        added.querySelectorAll?.(SELECTOR).forEach(schedulePings);
+      });
+    }
+  });
+  if (document.documentElement) pingObserver.observe(document.documentElement, {
+    childList: true, subtree: true, characterData: true, attributes: true
+  });
+  setInterval(() => {
+    document.querySelectorAll(SELECTOR).forEach(schedulePings);
+    pollPingInbox();
+  }, 1500);
 })();
