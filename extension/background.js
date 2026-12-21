@@ -140,6 +140,42 @@ async function runTask(taskId, task, tabId, profile) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Popup commands always include the selected profile's browser tab ID.
+  // This avoids relying on whichever tab happens to own the popup window.
+  if (message?.type === "openclaw-bridge-get-tab-state-for-tab" ||
+      message?.type === "openclaw-bridge-set-tab-state-for-tab") {
+    (async () => {
+      try {
+        const tabId = message.tabId;
+        if (!Number.isInteger(tabId)) throw new Error("Select a valid browser tab profile.");
+        if (!sender.url?.startsWith("chrome-extension://" + chrome.runtime.id + "/")) {
+          throw new Error("Only the extension popup can issue targeted bridge controls.");
+        }
+        const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
+        if (message.type === "openclaw-bridge-set-tab-state-for-tab") {
+          const enabled = message.enabled === true;
+          const next = { ...bridgeTabStates, [String(tabId)]: enabled };
+          await chrome.storage.local.set({ bridgeTabStates: next });
+          const tab = await chrome.tabs.get(tabId);
+          if (!tab?.url?.startsWith("https://chatgpt.com/")) {
+            throw new Error("The selected profile's ChatGPT tab is no longer available.");
+          }
+          const confirmation = await chrome.tabs.sendMessage(tabId, {
+            type: "openclaw-bridge-sync-tab-state", enabled
+          });
+          if (!confirmation?.ok || confirmation.enabled !== enabled) {
+            throw new Error(confirmation?.error || "The selected tab did not confirm its bridge state.");
+          }
+          sendResponse({ ok: true, enabled, tabId });
+        } else {
+          sendResponse({ ok: true, enabled: bridgeTabStates[String(tabId)] === true, tabId });
+        }
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message });
+      }
+    })();
+    return true;
+  }
   if (message?.type === "openclaw-bridge-get-tab-state" || message?.type === "openclaw-bridge-set-tab-state") {
     (async () => {
       try {
