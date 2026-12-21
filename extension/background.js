@@ -3,6 +3,7 @@ const DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLL_ATTEMPTS = 165;
 
+// Read settings at request time so popup edits apply without restarting the worker.
 async function getConnection() {
   const saved = await chrome.storage.local.get(["endpoint", "token"]);
   const endpoint = (saved.endpoint || DEFAULT_ENDPOINT).replace(/\/$/, "");
@@ -11,6 +12,7 @@ async function getConnection() {
   return { endpoint, token };
 }
 
+// Centralize authentication, JSON headers, and API error handling for every request.
 async function apiRequest(path, options = {}) {
   const { endpoint, token } = await getConnection();
   const response = await fetch(endpoint + path, {
@@ -51,12 +53,14 @@ function formatReport(task, result) {
   return lines.join("\n");
 }
 
+// Poll until the agent finishes, then deliver its report to the originating ChatGPT tab.
 async function runTask(taskId, task, tabId) {
   try {
     await chrome.storage.local.set({
       bridgeLastStatus: { message: "OpenClaw is working on the queued task.", kind: "working" }
     });
     let result = null;
+    // Bound the wait even if the API never reports completion.
     for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
       await delay(POLL_INTERVAL_MS);
       result = await apiRequest("/v1/tasks/" + encodeURIComponent(taskId));
@@ -122,6 +126,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         bridgeLastTaskId: created.task_id,
         bridgeLastStatus: { message: "Task accepted by the local bridge and queued for OpenClaw.", kind: "queued" }
       });
+      // Acknowledge the queued task immediately; the agent run continues in the background.
       runTask(created.task_id, task, tabId);
       sendResponse({ ok: true, taskId: created.task_id, status: created.status || "queued" });
     } catch (error) {
