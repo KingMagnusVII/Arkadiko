@@ -260,12 +260,19 @@
   }
 
   function findSendButton() {
-    return document.querySelector(
+    const candidates = Array.from(document.querySelectorAll(
       'button[data-testid="send-button"],' +
       'button[aria-label="Send prompt"],' +
       'button[aria-label^="Send"],' +
-      'form button[type="submit"]:not([disabled])'
-    );
+      'form button[type="submit"]'
+    ));
+    // ChatGPT can leave hidden/disabled composer buttons in the DOM. Select
+    // the visible, enabled control rather than trusting the first DOM match.
+    return candidates.find(button =>
+      isVisible(button) &&
+      !button.disabled &&
+      button.getAttribute("aria-disabled") !== "true"
+    ) || null;
   }
 
   // ChatGPT renders controls asynchronously; poll briefly and fail with a useful message
@@ -603,6 +610,7 @@
   // Cross-tab pings are gated by this tab's Open/Close bridge state.
   const pingHistoricalNodes = new WeakSet();
   const pingTimers = new WeakMap();
+  const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
   function extractPings(text) {
     const pings = [];
@@ -617,45 +625,52 @@
   }
   function schedulePings(element) {
     const node = normalize(element);
-    if (!stateReady || !enabled || !node || !isAssistant(node, element) || pingHistoricalNodes.has(node)) return;
+    if (!stateReady || !enabled || !node || !isAssistant(node, element) ||
+        pingHistoricalNodes.has(node) || pingProcessing.has(node)) return;
     const prior = pingTimers.get(node);
     if (prior) clearTimeout(prior);
     const timer = setTimeout(async () => {
-      if (!stateReady || !enabled) return;
-      let lastText = getText(node);
-      if (!lastText) return;
-      let stableChecks = 0;
-      while (stableChecks < REQUIRED_STABLE_CHECKS) {
-        await sleep(STABILITY_INTERVAL_MS);
-        const currentText = getText(node);
-        if (generationActive() || currentText !== lastText) {
-          lastText = currentText;
-          stableChecks = 0;
-        } else {
-          stableChecks += 1;
+      if (!stateReady || !enabled || pingProcessing.has(node)) return;
+      pingProcessing.add(node);
+      try {
+        let lastText = getText(node);
+        if (!lastText) return;
+        let stableChecks = 0;
+        while (stateReady && enabled && stableChecks < REQUIRED_STABLE_CHECKS) {
+          await sleep(STABILITY_INTERVAL_MS);
+          if (!stateReady || !enabled) return;
+          const currentText = getText(node);
+          if (generationActive() || currentText !== lastText) {
+            lastText = currentText;
+            stableChecks = 0;
+          } else {
+            stableChecks += 1;
+          }
         }
-      }
-      if (!stateReady || !enabled || generationActive()) return;
-      const pings = extractPings(getText(node));
-      const processed = pingProcessed.get(node) || new Set();
-      for (let index = 0; index < pings.length; index += 1) {
-        const ping = pings[index];
-        const key = JSON.stringify([index, ping.targetName, ping.message]);
-        if (processed.has(key)) continue;
-        if (!stateReady || !enabled) break;
-        const result = await chrome.runtime.sendMessage({
-          type: "openclaw-bridge-send-ping",
-          targetName: ping.targetName,
-          message: ping.message
-        });
-        if (result?.ok) {
-          processed.add(key);
-          pingProcessed.set(node, processed);
-          await reportStatus("Ping queued for " + result.targetName + " (message " + result.message_id + ").", "queued");
-        } else {
-          await reportStatus("Could not queue ping to " + ping.targetName + ": " +
-            (result?.error || "Unknown error."), "error");
+        if (!stateReady || !enabled || generationActive()) return;
+        const pings = extractPings(getText(node));
+        const processed = pingProcessed.get(node) || new Set();
+        for (let index = 0; index < pings.length; index += 1) {
+          const ping = pings[index];
+          const key = JSON.stringify([index, ping.targetName, ping.message]);
+          if (processed.has(key)) continue;
+          if (!stateReady || !enabled) break;
+          const result = await chrome.runtime.sendMessage({
+            type: "openclaw-bridge-send-ping",
+            targetName: ping.targetName,
+            message: ping.message
+          });
+          if (result?.ok) {
+            processed.add(key);
+            pingProcessed.set(node, processed);
+            await reportStatus("Ping queued for " + result.targetName + " (message " + result.message_id + ").", "queued");
+          } else {
+            await reportStatus("Could not queue ping to " + ping.targetName + ": " +
+              (result?.error || "Unknown error."), "error");
+          }
         }
+      } finally {
+        pingProcessing.delete(node);
       }
     }, DEBOUNCE_MS);
     pingTimers.set(node, timer);
