@@ -15,6 +15,7 @@ let activeTabId = null;
 let activeProfile = null;
 let selectedProfile = null;
 let knownProfiles = {};
+let editingProfile = false;
 
 function setStatus(message, kind = "neutral") {
   status.textContent = message || "Ready.";
@@ -91,12 +92,10 @@ async function ensureActiveProfile() {
     renderProfileOptions();
     const profiles = Object.values(knownProfiles).filter(profile => profile?.id);
     selectedProfile = profiles[0] || null;
-    profileSelect.disabled = profiles.length === 0;
     profileInput.disabled = profiles.length === 0;
     if (selectedProfile) {
-      profileSelect.value = selectedProfile.id;
-      profileInput.value = selectedProfile.name || "";
-      profileMeta.textContent = "Profile ID " + selectedProfile.id.slice(0, 8) + "… · bound to tab " + selectedProfile.tabId;
+      profileInput.value = selectedProfile.name || "ChatGPT";
+      profileMeta.textContent = "TAB " + selectedProfile.tabId;
       const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
       renderLatest(saved);
     } else {
@@ -110,7 +109,7 @@ async function ensureActiveProfile() {
   activeTabId = tab.id;
   let profile = tabProfiles[String(tab.id)];
   if (!profile?.id) {
-    profile = { id: crypto.randomUUID(), name: "Tab " + tab.id, tabId: tab.id, createdAt: new Date().toISOString() };
+    profile = { id: crypto.randomUUID(), name: "ChatGPT", tabId: tab.id, createdAt: new Date().toISOString() };
     knownProfiles = { ...tabProfiles, [String(tab.id)]: profile };
     await chrome.storage.local.set({ tabProfiles: knownProfiles });
   }
@@ -128,15 +127,29 @@ async function ensureActiveProfile() {
 }
 
 function renderProfileOptions() {
-  profileSelect.innerHTML = "";
+  profileTabs.innerHTML = "";
   const profiles = Object.values(knownProfiles).filter(profile => profile?.id);
-  profiles.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  profiles.sort((a, b) => (a.tabId === activeTabId ? -1 : b.tabId === activeTabId ? 1 : (a.name || "").localeCompare(b.name || "")));
   for (const profile of profiles) {
-    const option = document.createElement("option");
-    option.value = profile.id;
-    option.textContent = (profile.name || "Unnamed profile") + " · Tab " + profile.tabId;
-    profileSelect.append(option);
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.className = "profile-tab" + (profile.id === selectedProfile?.id ? " is-active" : "");
+    tab.textContent = profile.name || "Unnamed profile";
+    tab.setAttribute("aria-pressed", String(profile.id === selectedProfile?.id));
+    tab.addEventListener("click", () => selectProfile(profile.id).catch(error => setStatus(error.message, "error")));
+    profileTabs.append(tab);
   }
+  profileTabs.setAttribute("aria-label", "View tab profile");
+  profileInput.value = selectedProfile?.name || "";
+  updateProfileEditState();
+}
+
+function updateProfileEditState() {
+  const changed = Boolean(selectedProfile) && profileInput.value.trim() !== (selectedProfile.name || "");
+  saveProfileButton.hidden = !editingProfile || !changed;
+  profileInput.hidden = !editingProfile;
+  editProfileButton.setAttribute("aria-label", editingProfile ? "Cancel profile name editing" : "Edit profile name");
+  editProfileButton.title = editingProfile ? "Cancel editing" : "Edit profile name";
 }
 
 async function selectProfile(profileId) {
@@ -144,8 +157,7 @@ async function selectProfile(profileId) {
   if (!profile) return;
   selectedProfile = profile;
   profileInput.value = profile.name || "";
-  profileMeta.textContent = "Profile ID " + profile.id.slice(0, 8) + "… · bound to tab " + profile.tabId +
-    (profile.tabId === activeTabId ? " · current tab" : " · another tab");
+  profileMeta.textContent = "TAB " + profile.tabId;
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
 }
@@ -164,9 +176,9 @@ async function saveSelectedProfile() {
   knownProfiles = nextProfiles;
   selectedProfile = updated;
   if (activeProfile?.id === updated.id) activeProfile = updated;
+  editingProfile = false;
+  profileMeta.textContent = "TAB " + updated.tabId;
   renderProfileOptions();
-  profileSelect.value = updated.id;
-  profileMeta.textContent = "Profile ID " + updated.id.slice(0, 8) + "… · bound to tab " + updated.tabId;
   setStatus("Saved profile “" + name + "” for tab " + updated.tabId + ".");
 }
 
@@ -184,37 +196,44 @@ async function sendBridgeCommand(type) {
   }
 }
 
-// Add the per-tab profile editor without changing the popup's existing visual structure.
+// Compact profile tabs: names stay on the tabs; the browser tab number sits below.
 const profileSection = document.createElement("section");
-profileSection.className = "section";
-const profileLabel = document.createElement("label");
-profileLabel.htmlFor = "profile-name";
-profileLabel.textContent = "Profile for this ChatGPT tab";
-const profileHalo = document.createElement("div");
-profileHalo.className = "halo";
-const profileSelectLabel = document.createElement("label");
-profileSelectLabel.htmlFor = "profile-select";
-profileSelectLabel.textContent = "View tab profile";
-const profileSelect = document.createElement("select");
-profileSelect.id = "profile-select";
-profileSelect.setAttribute("aria-label", "Choose a tab profile");
-profileSelect.style.cssText = "display:block;width:100%;height:39px;margin-bottom:10px;padding:0 10px;border:1px solid #303030;border-radius:11px;background:#0d0d0d;color:#f5f5f5;font:inherit";
+profileSection.className = "section profile-section";
+const profileHeading = document.createElement("label");
+profileHeading.textContent = "View tab profile";
+const profileTabs = document.createElement("div");
+profileTabs.className = "profile-tabs";
+const profileDetails = document.createElement("div");
+profileDetails.className = "profile-details";
+const profileMeta = document.createElement("div");
+profileMeta.id = "profile-meta";
+profileMeta.style.cssText = "color:#777;font:10px/1.4 ui-monospace,monospace;letter-spacing:.04em";
+const profileControls = document.createElement("div");
+profileControls.className = "profile-controls";
+const editProfileButton = document.createElement("button");
+editProfileButton.type = "button";
+editProfileButton.className = "profile-icon-button secondary";
+editProfileButton.setAttribute("aria-label", "Edit profile name");
+editProfileButton.title = "Edit profile name";
+editProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l4.2-.8L19 8.4a2.1 2.1 0 0 0-3-3L5.2 16.2 4 20Z"/></svg>';
+const saveProfileButton = document.createElement("button");
+saveProfileButton.type = "button";
+saveProfileButton.className = "profile-icon-button secondary";
+saveProfileButton.setAttribute("aria-label", "Save profile name");
+saveProfileButton.title = "Save profile name";
+saveProfileButton.hidden = true;
+saveProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+profileControls.append(editProfileButton, saveProfileButton);
+profileDetails.append(profileMeta, profileControls);
 const profileInput = document.createElement("input");
 profileInput.id = "profile-name";
 profileInput.type = "text";
 profileInput.maxLength = 80;
-profileInput.placeholder = "e.g. Personal account";
+profileInput.placeholder = "Enter profile name";
 profileInput.autocomplete = "off";
-profileHalo.append(profileInput);
-const profileMeta = document.createElement("div");
-profileMeta.id = "profile-meta";
-profileMeta.style.cssText = "margin-top:7px;color:#686868;font:10px/1.4 ui-monospace,monospace;overflow-wrap:anywhere";
-const saveProfileButton = document.createElement("button");
-saveProfileButton.type = "button";
-saveProfileButton.className = "secondary";
-saveProfileButton.textContent = "Save tab profile";
-saveProfileButton.style.cssText = "width:100%;margin-top:8px";
-profileSection.append(profileSelectLabel, profileSelect, profileLabel, profileHalo, profileMeta, saveProfileButton);
+profileInput.hidden = true;
+profileInput.style.cssText = "margin-top:9px";
+profileSection.append(profileHeading, profileTabs, profileDetails, profileInput);
 document.querySelector(".actions").before(profileSection);
 
 async function restore() {
@@ -237,8 +256,22 @@ endpointInput.addEventListener("input", () => persistSettings());
 tokenInput.addEventListener("input", () => persistSettings());
 endpointInput.addEventListener("change", () => persistSettings(true));
 tokenInput.addEventListener("change", () => persistSettings(true));
+editProfileButton.addEventListener("click", () => {
+  if (editingProfile) {
+    editingProfile = false;
+    profileInput.value = selectedProfile?.name || "";
+    updateProfileEditState();
+    return;
+  }
+  if (!selectedProfile) return;
+  editingProfile = true;
+  profileInput.value = selectedProfile.name || "";
+  updateProfileEditState();
+  profileInput.focus();
+  profileInput.select();
+});
+profileInput.addEventListener("input", updateProfileEditState);
 saveProfileButton.addEventListener("click", () => saveSelectedProfile().catch(error => setStatus(error.message, "error")));
-profileSelect.addEventListener("change", () => selectProfile(profileSelect.value).catch(error => setStatus(error.message, "error")));
 
 openButton.addEventListener("click", async () => {
   try {
@@ -335,9 +368,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (updated) {
       selectedProfile = updated;
       if (activeProfile?.id === updated.id) activeProfile = updated;
-      profileSelect.value = updated.id;
-      profileInput.value = updated.name;
-      profileMeta.textContent = "Profile ID " + updated.id.slice(0, 8) + "… · bound to tab " + updated.tabId;
+      profileInput.value = updated.name || "ChatGPT";
+      profileMeta.textContent = "TAB " + updated.tabId;
+      renderProfileOptions();
     }
   }
 });
