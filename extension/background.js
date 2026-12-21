@@ -189,7 +189,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "openclaw-bridge-get-ping-inbox" ||
-      message?.type === "openclaw-bridge-ack-ping") {
+      message?.type === "openclaw-bridge-ack-ping" ||
+      message?.type === "openclaw-bridge-complete-ping") {
     (async () => {
       try {
         const tabId = sender.tab?.id;
@@ -208,8 +209,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         const messageId = String(message.messageId || "").trim();
         if (!messageId) throw new Error("A ping message ID is required for acknowledgement.");
+        const action = message.type === "openclaw-bridge-complete-ping" ? "complete" : "ack";
         const result = await apiRequest(
-          "/v1/cross-convo/messages/" + encodeURIComponent(messageId) + "/ack",
+          "/v1/cross-convo/messages/" + encodeURIComponent(messageId) + "/" + action,
           { method: "POST", body: JSON.stringify({ tab_id: tabId }) }
         );
         sendResponse({ ok: true, ...result });
