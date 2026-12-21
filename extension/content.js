@@ -55,6 +55,11 @@
   }
 
   function handleContextWindowFull() {
+    // The automatic New chat action follows the same Open/Close switch as task handoff.
+    if (!stateReady || !enabled) {
+      contextFullClickInProgress = false;
+      return;
+    }
     const button = visibleContextFullPanel();
     if (!button) {
       contextFullClickInProgress = false;
@@ -178,7 +183,10 @@
       return { ok: true, enabled: pendingEnable, waitingForInitialization: true };
     }
     enabled = next === true;
-    if (enabled) seedHistory();
+    if (enabled) {
+      seedHistory();
+      handleContextWindowFull();
+    }
     await chrome.storage.local.set({ bridgeRunning: enabled });
     await reportStatus(
       enabled ? "Bridge open. Waiting for tagged assistant tasks." : "Bridge closed. New tasks will not be sent.",
@@ -348,7 +356,12 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.bridgeRunning && stateReady) {
       enabled = changes.bridgeRunning.newValue === true;
-      if (enabled) seedHistory();
+      if (enabled) {
+        seedHistory();
+        handleContextWindowFull();
+      } else {
+        contextFullClickInProgress = false;
+      }
     }
   });
 
