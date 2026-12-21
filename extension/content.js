@@ -381,7 +381,7 @@
     if (generationActive()) throw new Error("Recipient ChatGPT became busy.");
     setComposerText(composer, messageText);
     const send = await waitFor(() => {
-      const button = findSendButton();
+      const button = findSendButton(composer);
       return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
     }, 5000, "Ping was placed in the recipient composer but Send is unavailable.");
     // Closing the Bridge while waiting for the Send button must not submit
