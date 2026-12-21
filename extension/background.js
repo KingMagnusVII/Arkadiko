@@ -148,9 +148,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const tabId = message.tabId;
         if (!Number.isInteger(tabId)) throw new Error("Select a valid browser tab profile.");
-        if (!sender.url?.startsWith("chrome-extension://" + chrome.runtime.id + "/")) {
-          throw new Error("Only the extension popup can issue targeted bridge controls.");
-        }
         const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
         if (message.type === "openclaw-bridge-set-tab-state-for-tab") {
           const enabled = message.enabled === true;
