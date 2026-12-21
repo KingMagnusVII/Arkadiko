@@ -70,6 +70,7 @@ compose.yaml
 README.md
 BRIDGE_REFERENCE.md
 api/main.py
+api/profile_system.py
 api/requirements.txt
 api/.env.example
 api/test_main.py
@@ -101,7 +102,7 @@ Template for the local API and OpenClaw CLI settings. Important values:
 - `OPENCLAW_TIMEOUT_SECONDS`: task timeout.
 
 ### `api/main.py`
-Owns API validation, authentication, SQLite persistence and OpenClaw execution.
+Owns core task validation, authentication, task persistence and OpenClaw execution. It imports `ProfileTaskFields`, `ensure_profile_schema` and `create_profile_router` from `profile_system.py`, then registers the profile router. The task table's profile columns and profile-scoped task-list endpoints are delegated to that module.
 
 Configuration constants: `BASE_DIR`, `TOKEN`, `OPENCLAW_COMMAND`, `OPENCLAW_ENTRYPOINT`, `OPENCLAW_PROFILE`, `OPENCLAW_AGENT_ID`, `WORKSPACE`, `TIMEOUT`, and `DB_PATH`.
 
@@ -138,6 +139,14 @@ HTTP API:
 - `GET /v1/profiles/{profile_id}/tasks`: authenticated profile-specific task list.
 - `GET /v1/tasks/{task_id}`: authenticated status and execution result.
 - `DELETE /v1/tasks/{task_id}`: authenticated deletion of a finished task/report.
+
+### `api/profile_system.py`
+Owns the backend profile feature in one module:
+- `ProfileTaskFields`: validates optional profile ID, display name and originating tab ID for task submissions.
+- `ensure_profile_schema(db)`: adds profile metadata columns to existing task tables, preserving backward-compatible defaults for old rows.
+- `create_profile_router(...)`: creates authenticated `GET /v1/tasks` (optionally filtered by profile ID) and `GET /v1/profiles/{profile_id}/tasks` routes.
+
+The browser extension still owns browser-tab profile creation, profile-name editing, queued-task/report storage and delivery to the originating tab. Those browser APIs cannot be moved into a Python backend module.
 
 ### `api/test_main.py`
 Unit tests for JSON output parsing, profile request metadata, backward-compatible request defaults, migration of an existing SQLite table and idempotent schema setup. Tests do not launch OpenClaw or run a live FastAPI integration flow.
