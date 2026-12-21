@@ -224,8 +224,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (target.tabId === sourceTabId) throw new Error("A tab cannot ping itself.");
         const sourceProfile = await getTabProfile(sourceTabId);
         const formattedMessage =
-          "To: " + target.name + "\\n" +
-          "From: " + sourceProfile.name + "\\n\\n" +
+          "To: " + target.name + "\n" +
+          "From: " + sourceProfile.name + "\n\n" +
           pingText;
         const targetTab = await chrome.tabs.get(target.tabId);
         if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
