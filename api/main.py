@@ -57,21 +57,6 @@ def connect_db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB_PATH)
     db.row_factory = sqlite3.Row
-    db.execute(
-        """CREATE TABLE IF NOT EXISTS tasks (
-            task_id TEXT PRIMARY KEY,
-            task TEXT NOT NULL,
-            status TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            started_at TEXT,
-            completed_at TEXT,
-            stdout TEXT,
-            stderr TEXT,
-            exit_code INTEGER,
-            error TEXT
-        )"""
-    )
-    db.commit()
     return db
 
 
@@ -225,8 +210,22 @@ async def run_openclaw(task_id: str, task: str) -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    """Ensure the task ledger exists before the API accepts requests."""
-    connect_db()
+    """Create the task ledger once before the API accepts requests."""
+    with db_connection() as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS tasks (
+                task_id TEXT PRIMARY KEY,
+                task TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                started_at TEXT,
+                completed_at TEXT,
+                stdout TEXT,
+                stderr TEXT,
+                exit_code INTEGER,
+                error TEXT
+            )"""
+        )
 
 
 @app.get("/health")
