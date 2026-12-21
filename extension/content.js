@@ -621,12 +621,19 @@
   const pingProcessed = new WeakMap();
   function extractPings(text) {
     const pings = [];
-    const matcher = /<ping\s+([^>]+)>([\s\S]*?)<\/ping>/gi;
-    let match;
-    while ((match = matcher.exec(text)) !== null) {
-      const targetName = (match[1] || "").trim().replace(/^["']|["']$/g, "");
-      const message = (match[2] || "").trim();
-      if (targetName && message) pings.push({ targetName, message });
+    // Preferred visible-text syntax avoids ChatGPT interpreting ping markers as HTML:
+    // $ping Target$Message$/ping$. Keep legacy <ping> parsing for older prompts.
+    const patterns = [
+      /\$ping\s+([^$]+)\$([\s\S]*?)\$\/ping\$/gi,
+      /<ping\s+([^>]+)>([\s\S]*?)<\/ping>/gi
+    ];
+    for (const matcher of patterns) {
+      let match;
+      while ((match = matcher.exec(text)) !== null) {
+        const targetName = (match[1] || "").trim().replace(/^["']|["']$/g, "");
+        const message = (match[2] || "").trim();
+        if (targetName && message) pings.push({ targetName, message });
+      }
     }
     return pings;
   }
