@@ -12,7 +12,6 @@ import json
 import os
 import secrets
 import sqlite3
-import tempfile
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -145,8 +144,7 @@ def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
 
 
 async def run_openclaw(task_id: str, task: str) -> None:
-    """Run one agent turn, persist its outcome, enforce timeout, and clean temp input."""
-    prompt_path: str | None = None
+    """Run one agent turn, persist its outcome, and enforce timeout."""
     process: asyncio.subprocess.Process | None = None
 
     # Mark the task running before preparing and launching the external process.
@@ -157,13 +155,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
         )
 
     try:
-        with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", suffix=".txt", delete=False
-        ) as prompt_file:
-            prompt_file.write(build_agent_prompt(task))
-            prompt_path = prompt_file.name
-
-        # Use the installed OpenClaw CLI through Node when an .mjs entrypoint is set.
+        # Use the installed OpenClaw CLI directly; avoid temp-file access restrictions.
         command = [OPENCLAW_COMMAND]
         if OPENCLAW_ENTRYPOINT:
             command.append(OPENCLAW_ENTRYPOINT)
@@ -172,8 +164,8 @@ async def run_openclaw(task_id: str, task: str) -> None:
                 "agent",
                 "--agent",
                 OPENCLAW_AGENT_ID,
-                "--message-file",
-                prompt_path,
+                "--message",
+                build_agent_prompt(task),
                 "--timeout",
                 str(TIMEOUT),
                 "--json",
@@ -227,10 +219,6 @@ async def run_openclaw(task_id: str, task: str) -> None:
                 "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
                 (utc_now(), f"{type(exc).__name__}: {exc}", task_id),
             )
-    finally:
-        # The prompt file contains the submitted task; remove it after every outcome.
-        if prompt_path:
-            Path(prompt_path).unlink(missing_ok=True)
 
 
 @app.on_event("startup")
