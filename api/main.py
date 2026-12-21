@@ -31,6 +31,7 @@ load_dotenv(BASE_DIR.parent / ".env")
 TOKEN = os.getenv("BRIDGE_API_TOKEN", "")
 OPENCLAW_COMMAND = os.getenv("OPENCLAW_COMMAND", "openclaw")
 OPENCLAW_ENTRYPOINT = os.getenv("OPENCLAW_ENTRYPOINT", "")
+# Select the same named profile as the Companion Gateway; an empty value uses OpenClaw's default.
 OPENCLAW_PROFILE = os.getenv("OPENCLAW_PROFILE", "magnus").strip()
 OPENCLAW_AGENT_ID = os.getenv("OPENCLAW_AGENT_ID", "main")
 WORKSPACE = Path(os.getenv("OPENCLAW_WORKSPACE", r"C:\Magnus\Code\DSA")).expanduser().resolve()
@@ -104,6 +105,8 @@ def task_record(row: sqlite3.Row) -> dict[str, Any]:
 
 def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
     """Return user-facing final text and any structured CLI error from CLI JSON."""
+    # OpenClaw normally returns a JSON envelope, but keep plain-text output usable
+    # so a CLI format change does not hide an otherwise readable response.
     try:
         payload = json.loads(raw_stdout)
     except json.JSONDecodeError:
@@ -157,6 +160,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
             command.append(OPENCLAW_ENTRYPOINT)
         command.extend(
             [
+                # Global CLI options must come before the "agent" subcommand.
                 *(["--profile", OPENCLAW_PROFILE] if OPENCLAW_PROFILE else []),
                 "agent",
                 "--agent",
@@ -184,6 +188,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
         stdout, agent_error = extract_agent_output(raw_stdout)
 
         # A zero OS exit code is not enough if the agent JSON itself reports an error.
+        # Check both layers: the CLI can exit successfully while its JSON says the agent failed.
         success = process.returncode == 0 and agent_error is None
         with connect_db() as db:
             db.execute(
@@ -244,6 +249,7 @@ async def submit_task(body: TaskRequest) -> dict[str, str]:
             (task_id, task, utc_now()),
         )
     # Return quickly; the extension polls GET /v1/tasks/{task_id} for completion.
+    # Run the agent in the background so the HTTP request can return immediately.
     asyncio.create_task(run_openclaw(task_id, task))
     return {"task_id": task_id, "status": "queued"}
 
