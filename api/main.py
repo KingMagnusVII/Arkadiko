@@ -1,9 +1,4 @@
-"""Local FastAPI relay between the browser extension and the OpenClaw agent CLI.
-
-The module owns task validation, bearer-token authentication, SQLite persistence,
-task forwarding, subprocess execution, timeout handling, and result retrieval.
-It deliberately does not alter OpenClaw pairing or execution-approval settings.
-"""
+"""Local FastAPI relay between the browser extension and the OpenClaw agent CLI."""
 
 from __future__ import annotations
 
@@ -19,8 +14,14 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import Field
+
+from profile_system import (
+    ProfileTaskFields,
+    create_profile_router,
+    ensure_profile_schema,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -35,16 +36,13 @@ WORKSPACE = Path(os.getenv("OPENCLAW_WORKSPACE", r"C:\Magnus\Code\DSA")).expandu
 TIMEOUT = max(10, int(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "300")))
 DB_PATH = Path(os.getenv("BRIDGE_DB_PATH", str(BASE_DIR / "bridge.sqlite3"))).resolve()
 
-app = FastAPI(title="OpenClaw ChatGPT Bridge API", version="0.3.0")
+app = FastAPI(title="OpenClaw ChatGPT Bridge API", version="0.4.0")
 
 
-class TaskRequest(BaseModel):
-    """Task text plus the browser-tab profile that owns the task and its output."""
+class TaskRequest(ProfileTaskFields):
+    """Task text plus optional browser-tab profile metadata."""
 
     task: str = Field(min_length=1, max_length=12000)
-    profile_id: str = Field(default="default", min_length=1, max_length=64)
-    profile_name: str = Field(default="Default", min_length=1, max_length=80)
-    tab_id: int | None = Field(default=None, ge=0)
 
 
 def utc_now() -> str:
@@ -72,7 +70,7 @@ def db_connection() -> Iterator[sqlite3.Connection]:
 
 
 def ensure_task_schema(db: sqlite3.Connection) -> None:
-    """Create the task ledger and add profile columns to existing installations."""
+    """Create the task ledger and delegate profile-column migration."""
     db.execute(
         """CREATE TABLE IF NOT EXISTS tasks (
             task_id TEXT PRIMARY KEY,
@@ -84,21 +82,10 @@ def ensure_task_schema(db: sqlite3.Connection) -> None:
             stdout TEXT,
             stderr TEXT,
             exit_code INTEGER,
-            error TEXT,
-            profile_id TEXT NOT NULL DEFAULT 'default',
-            profile_name TEXT NOT NULL DEFAULT 'Default',
-            tab_id INTEGER
+            error TEXT
         )"""
     )
-    columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
-    migrations = {
-        "profile_id": "ALTER TABLE tasks ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default'",
-        "profile_name": "ALTER TABLE tasks ADD COLUMN profile_name TEXT NOT NULL DEFAULT 'Default'",
-        "tab_id": "ALTER TABLE tasks ADD COLUMN tab_id INTEGER",
-    }
-    for column, statement in migrations.items():
-        if column not in columns:
-            db.execute(statement)
+    ensure_profile_schema(db)
 
 
 def require_token(authorization: str | None = Header(default=None)) -> None:
@@ -148,7 +135,7 @@ def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
 
 
 async def run_openclaw(task_id: str, task: str) -> None:
-    """Execute one task; its ChatGPT tab profile remains attached in the ledger."""
+    """Execute one task and persist its result."""
     process: asyncio.subprocess.Process | None = None
     with db_connection() as db:
         db.execute(
@@ -207,7 +194,6 @@ async def run_openclaw(task_id: str, task: str) -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    """Create or migrate the SQLite ledger before accepting requests."""
     with db_connection() as db:
         ensure_task_schema(db)
 
@@ -224,52 +210,20 @@ async def submit_task(body: TaskRequest) -> dict[str, str]:
         raise HTTPException(status_code=422, detail="Task cannot be blank.")
 
     task_id = str(uuid.uuid4())
+    profile_id, profile_name, tab_id = body.profile_metadata()
     with db_connection() as db:
         ensure_task_schema(db)
         db.execute(
             """INSERT INTO tasks(
                 task_id, task, status, created_at, profile_id, profile_name, tab_id
             ) VALUES (?, ?, 'queued', ?, ?, ?, ?)""",
-            (
-                task_id, task, utc_now(), body.profile_id,
-                body.profile_name.strip(), body.tab_id,
-            ),
+            (task_id, task, utc_now(), profile_id, profile_name, tab_id),
         )
     asyncio.create_task(run_openclaw(task_id, task))
-    return {"task_id": task_id, "status": "queued", "profile_id": body.profile_id}
+    return {"task_id": task_id, "status": "queued", "profile_id": profile_id}
 
 
-@app.get("/v1/tasks", dependencies=[Depends(require_token)])
-async def list_tasks(
-    profile_id: str | None = Query(default=None, max_length=64),
-    limit: int = Query(default=100, ge=1, le=500),
-) -> list[dict[str, Any]]:
-    """List recent tasks, optionally restricted to one browser-tab profile."""
-    with db_connection() as db:
-        if profile_id:
-            rows = db.execute(
-                "SELECT * FROM tasks WHERE profile_id=? ORDER BY created_at DESC LIMIT ?",
-                (profile_id, limit),
-            ).fetchall()
-        else:
-            rows = db.execute(
-                "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,)
-            ).fetchall()
-    return [task_record(row) for row in rows]
-
-
-@app.get("/v1/profiles/{profile_id}/tasks", dependencies=[Depends(require_token)])
-async def list_profile_tasks(
-    profile_id: str,
-    limit: int = Query(default=100, ge=1, le=500),
-) -> list[dict[str, Any]]:
-    """Return only tasks and outputs belonging to the requested tab profile."""
-    with db_connection() as db:
-        rows = db.execute(
-            "SELECT * FROM tasks WHERE profile_id=? ORDER BY created_at DESC LIMIT ?",
-            (profile_id, limit),
-        ).fetchall()
-    return [task_record(row) for row in rows]
+app.include_router(create_profile_router(db_connection, task_record, require_token))
 
 
 @app.get("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
