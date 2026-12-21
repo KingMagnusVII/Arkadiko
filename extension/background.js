@@ -89,11 +89,18 @@ async function runTask(taskId, task, tabId, profile) {
     }
 
     const report = formatReport(task, result);
+    const { bridgeProfileResults = {}, bridgeProfileQueuedTasks = {} } =
+      await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
+    const profileResult = {
+      taskId, task, result, report, profileId: profile.id,
+      profileName: profile.name, tabId, receivedAt: new Date().toISOString()
+    };
+    const nextQueued = { ...bridgeProfileQueuedTasks };
+    delete nextQueued[profile.id];
     await chrome.storage.local.set({
-      bridgeLastResult: {
-        taskId, task, result, report, profileId: profile.id,
-        profileName: profile.name, tabId, receivedAt: new Date().toISOString()
-      },
+      bridgeProfileResults: { ...bridgeProfileResults, [profile.id]: profileResult },
+      bridgeProfileQueuedTasks: nextQueued,
+      bridgeLastResult: profileResult,
       bridgeLastStatus: {
         message: "OpenClaw finished the task for profile " + profile.name + ". Submitting to its originating tab.",
         kind: "working", profileId: profile.id, tabId
@@ -117,7 +124,7 @@ async function runTask(taskId, task, tabId, profile) {
       await chrome.storage.local.set({
         bridgeLastStatus: {
           message: "OpenClaw finished, but submission to tab " + tabId + " failed: " + error.message +
-            " The report remains saved in the popup.",
+            " The report remains saved in profile " + profile.name + ".",
           kind: "error", profileId: profile.id, tabId, deliveryError: error.message
         }
       });
@@ -147,8 +154,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           task, profile_id: profile.id, profile_name: profile.name, tab_id: tabId
         })
       });
+      const { bridgeProfileQueuedTasks = {} } = await chrome.storage.local.get("bridgeProfileQueuedTasks");
       await chrome.storage.local.set({
         bridgeLastTaskId: created.task_id,
+        bridgeProfileQueuedTasks: {
+          ...bridgeProfileQueuedTasks,
+          [profile.id]: { task, taskId: created.task_id, queuedAt: new Date().toISOString() }
+        },
         bridgeLastStatus: {
           message: "Task queued in profile " + profile.name + " (tab " + tabId + ").",
           kind: "queued", profileId: profile.id, tabId
