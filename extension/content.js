@@ -412,13 +412,33 @@
       throw new Error(ack?.error || "Could not reserve this ping for one-time delivery.");
     }
 
-    // Never retry after this point: the queue item is consumed, so an
-    // uncertain Send result cannot create a duplicate.
+    // Closing the Bridge may have cleared this reserved item while the
+    // acknowledgement request was in flight. Recheck before submitting.
+    try {
+      await ensureBridgeOpen();
+    } catch (error) {
+      const current = findComposer();
+      if (current && composerText(current).trim() === String(messageText).trim()) {
+        setComposerText(current, "");
+      }
+      throw error;
+    }
+
+    // Reserve before clicking to prevent retries/duplicates. Queue cleanup
+    // also removes 'sending' reservations if the Bridge closes mid-flight.
     send.click();
     await waitFor(() => {
       const current = findComposer();
       return (current && !composerText(current).trim()) || generationActive();
-    }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping was consumed to prevent duplicate delivery; check the conversation.");
+    }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping remains reserved to prevent duplicate delivery; check the conversation.");
+    const completed = await chrome.runtime.sendMessage({
+      type: "openclaw-bridge-complete-ping",
+      messageId,
+      tabId
+    });
+    if (!completed?.ok) {
+      throw new Error(completed?.error || "Ping was submitted, but delivery could not be finalized.");
+    }
     return { ok: true };
   }
 
