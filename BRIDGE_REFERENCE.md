@@ -6,7 +6,7 @@ This document describes the execution-loop branch. It documents source behavior;
 
 ChatGPT assistant message containing <OpenClaw>...</OpenClaw> -> content script extracts only the tag body -> POST /v1/tasks -> FastAPI -> OpenClaw agent CLI -> captured result -> SQLite -> extension polls -> report is submitted to the originating ChatGPT conversation.
 
-The extension is an explicitly armed relay, not a native ChatGPT tool. It watches new assistant turns for complete <OpenClaw>...</OpenClaw> blocks, forwards only the text inside the tags, polls for completion, and submits the report to the originating ChatGPT conversation. n8n is an optional local service scaffold and is not called by the current FastAPI task lifecycle.
+The extension is an explicitly armed relay, not a native ChatGPT tool. It watches new assistant turns for complete <OpenClaw>...</OpenClaw> blocks, forwards only the text inside the tags, polls for completion, and submits the report to the originating ChatGPT conversation. Separately, an always-on page watcher detects the visible ChatGPT 'Context window full' panel and clicks that panel's own 'New chat' button to start a summarized conversation; this behavior does not depend on the Bridge being armed. n8n is an optional local service scaffold and is not called by the current FastAPI task lifecycle.
 
 The configured working directory is not an OS-level sandbox. The bridge forwards task text unchanged and does not add repository-generated task instructions. OpenClaw's actual Windows permissions remain the security boundary. The bridge does not configure OpenClaw, pair nodes, change approval policies, or install software.
 
