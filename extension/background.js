@@ -171,6 +171,34 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })();
     return true;
   }
+  if (message?.type === "openclaw-bridge-get-ping-inbox" ||
+      message?.type === "openclaw-bridge-ack-ping") {
+    (async () => {
+      try {
+        const tabId = sender.tab?.id;
+        if (!Number.isInteger(tabId) || tabId !== message.tabId) {
+          throw new Error("The inbox request did not match the requesting ChatGPT tab.");
+        }
+        if (message.type === "openclaw-bridge-get-ping-inbox") {
+          const messages = await apiRequest(
+            "/v1/cross-convo/inbox?tab_id=" + encodeURIComponent(String(tabId))
+          );
+          sendResponse({ ok: true, messages });
+          return;
+        }
+        const messageId = String(message.messageId || "").trim();
+        if (!messageId) throw new Error("A ping message ID is required for acknowledgement.");
+        const result = await apiRequest(
+          "/v1/cross-convo/messages/" + encodeURIComponent(messageId) + "/ack",
+          { method: "POST", body: JSON.stringify({ tab_id: tabId }) }
+        );
+        sendResponse({ ok: true, ...result });
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message });
+      }
+    })();
+    return true;
+  }
   if (message?.type === "openclaw-bridge-get-current-tab-id") {
     sendResponse({ ok: Number.isInteger(sender.tab?.id), tabId: sender.tab?.id ?? null });
     return false;
