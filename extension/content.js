@@ -148,7 +148,7 @@
       if (current.nodeType !== Node.ELEMENT_NODE) return "";
 
       const tag = current.tagName.toLowerCase();
-      if (tag === "br") return "\\n";
+      if (tag === "br") return "\n";
 
       const childText = Array.from(current.childNodes, readNode).join("");
       if (tag === "openclaw") return `<OpenClaw>${childText}</OpenClaw>`;
@@ -157,10 +157,10 @@
         "address", "article", "blockquote", "div", "h1", "h2", "h3", "h4",
         "li", "ol", "p", "pre", "section", "ul"
       ]);
-      return blockTags.has(tag) ? `\\n${childText}\\n` : childText;
+      return blockTags.has(tag) ? `\n${childText}\n` : childText;
     }
 
-    return readNode(source).replace(/\\u00a0/g, " ").replace(/\\n{3,}/g, "\\n\\n").trim();
+    return readNode(source).replace(/\u00a0/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   function generationActive() {
