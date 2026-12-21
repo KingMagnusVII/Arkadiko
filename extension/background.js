@@ -53,6 +53,12 @@ function formatReport(task, result) {
   return lines.join("\n");
 }
 
+async function isBridgeEnabledForTab(tabId) {
+  if (!Number.isInteger(tabId)) return false;
+  const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
+  return bridgeTabStates[String(tabId)] === true;
+}
+
 async function getTabProfile(tabId) {
   const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
   let profile = tabProfiles[String(tabId)];
@@ -179,6 +185,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!Number.isInteger(tabId) || tabId !== message.tabId) {
           throw new Error("The inbox request did not match the requesting ChatGPT tab.");
         }
+        if (!(await isBridgeEnabledForTab(tabId))) {
+          throw new Error("Open the Bridge in this tab before using cross-chat pings.");
+        }
         if (message.type === "openclaw-bridge-get-ping-inbox") {
           const messages = await apiRequest(
             "/v1/cross-convo/inbox?tab_id=" + encodeURIComponent(String(tabId))
@@ -210,6 +219,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const targetName = String(message.targetName || "").trim();
         const pingText = String(message.message || "").trim();
         if (!Number.isInteger(sourceTabId)) throw new Error("Could not identify the sending ChatGPT tab.");
+        if (!(await isBridgeEnabledForTab(sourceTabId))) {
+          throw new Error("Open the Bridge in this tab before sending cross-chat pings.");
+        }
         if (!targetName || !pingText) throw new Error("Ping target and message are required.");
         const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
         const matches = Object.values(tabProfiles).filter(profile =>
