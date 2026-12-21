@@ -323,7 +323,12 @@ closeButton.addEventListener("click", async () => {
     const response = await sendBridgeCommand("openclaw-bridge-close");
     if (response?.enabled !== false) throw new Error("The selected tab did not confirm that its bridge is closed.");
     if (selectedProfile?.tabId === requestedProfile?.tabId) paintBridgeOpen(false);
-    setStatus("Bridge closed for profile “" + requestedProfile.name + "” (Tab " + requestedProfile.tabId + ").");
+    if (response.queueClearError) {
+      setStatus("Bridge closed, but queued pings could not be cleared: " + response.queueClearError, "error");
+    } else {
+      setStatus("Bridge closed for profile “" + requestedProfile.name + "”. Cleared " +
+        (response.clearedPingCount || 0) + " queued ping(s).");
+    }
   } catch (error) {
     setStatus(error.message, "error");
   }
