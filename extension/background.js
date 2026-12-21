@@ -163,11 +163,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const enabled = message.enabled === true;
           const next = { ...bridgeTabStates, [String(tabId)]: enabled };
           await chrome.storage.local.set({ bridgeTabStates: next });
+          let clearedPingCount = 0;
+          let queueClearError = null;
+          if (!enabled) {
+            try {
+              const cleanup = await apiRequest(
+                "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(String(tabId)),
+                { method: "DELETE" }
+              );
+              clearedPingCount = Number(cleanup.deleted_count) || 0;
+            } catch (error) {
+              queueClearError = error.message;
+            }
+          }
           // The target content script observes bridgeTabStates changes and
-          // refreshes its own state using sender.tab.id. Do not require a
-          // second tabs.sendMessage acknowledgement: Opera may reject or
-          // drop that message even though the storage update succeeded.
-          sendResponse({ ok: true, enabled, tabId });
+          // refreshes its own state using sender.tab.id.
+          sendResponse({ ok: true, enabled, tabId, clearedPingCount, queueClearError });
         } else {
           sendResponse({ ok: true, enabled: bridgeTabStates[String(tabId)] === true, tabId });
         }
@@ -266,9 +277,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!Number.isInteger(tabId)) throw new Error("Could not identify the requesting browser tab.");
         const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
         if (message.type === "openclaw-bridge-set-tab-state") {
-          const next = { ...bridgeTabStates, [String(tabId)]: message.enabled === true };
+          const enabled = message.enabled === true;
+          const next = { ...bridgeTabStates, [String(tabId)]: enabled };
           await chrome.storage.local.set({ bridgeTabStates: next });
-          sendResponse({ ok: true, enabled: next[String(tabId)] });
+          let clearedPingCount = 0;
+          let queueClearError = null;
+          if (!enabled) {
+            try {
+              const cleanup = await apiRequest(
+                "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(String(tabId)),
+                { method: "DELETE" }
+              );
+              clearedPingCount = Number(cleanup.deleted_count) || 0;
+            } catch (error) {
+              queueClearError = error.message;
+            }
+          }
+          sendResponse({ ok: true, enabled, clearedPingCount, queueClearError });
         } else {
           sendResponse({ ok: true, enabled: bridgeTabStates[String(tabId)] === true });
         }
