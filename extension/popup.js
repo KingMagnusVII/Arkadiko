@@ -86,10 +86,10 @@ async function ensureActiveProfile() {
   const { tabProfiles: storedProfiles = {} } = await chrome.storage.local.get("tabProfiles");
   const tabProfiles = Object.fromEntries(Object.entries(storedProfiles).map(([key, profile]) => [
     key,
-    profile?.id && /^Tab \\d+$/.test(profile.name || "") ? { ...profile, name: "ChatGPT" } : profile
+    profile?.id && /^Tab \d+$/.test(profile.name || "") ? { ...profile, name: "ChatGPT" } : profile
   ]));
   knownProfiles = tabProfiles;
-  if (Object.values(tabProfiles).some(profile => profile?.id && /^Tab \\d+$/.test(storedProfiles[String(profile.tabId)]?.name || ""))) {
+  if (Object.values(tabProfiles).some(profile => profile?.id && /^Tab \d+$/.test(storedProfiles[String(profile.tabId)]?.name || ""))) {
     await chrome.storage.local.set({ tabProfiles });
   }
 
@@ -103,6 +103,7 @@ async function ensureActiveProfile() {
     if (selectedProfile) {
       profileInput.value = selectedProfile.name || "ChatGPT";
       profileMeta.textContent = "TAB " + selectedProfile.tabId;
+      renderProfileOptions();
       const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
       renderLatest(saved);
     } else {
@@ -126,7 +127,7 @@ async function ensureActiveProfile() {
   renderProfileOptions();
   profileInput.disabled = false;
   profileInput.value = profile.name || "ChatGPT";
-  profileMeta.textContent = "Profile ID " + profile.id.slice(0, 8) + "… · bound to browser tab " + tab.id;
+  profileMeta.textContent = "TAB " + tab.id;
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
 }
@@ -153,6 +154,7 @@ function updateProfileEditState() {
   const changed = Boolean(selectedProfile) && profileInput.value.trim() !== (selectedProfile.name || "");
   saveProfileButton.hidden = !editingProfile || !changed;
   profileInput.hidden = !editingProfile;
+  editProfileButton.disabled = !selectedProfile;
   editProfileButton.setAttribute("aria-label", editingProfile ? "Cancel profile name editing" : "Edit profile name");
   editProfileButton.title = editingProfile ? "Cancel editing" : "Edit profile name";
 }
@@ -161,8 +163,10 @@ async function selectProfile(profileId) {
   const profile = Object.values(knownProfiles).find(item => item?.id === profileId);
   if (!profile) return;
   selectedProfile = profile;
+  editingProfile = false;
   profileInput.value = profile.name || "";
   profileMeta.textContent = "TAB " + profile.tabId;
+  renderProfileOptions();
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
 }
