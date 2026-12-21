@@ -165,6 +165,12 @@ This starts the local FastAPI bridge; it does not start the OpenClaw Gateway its
 
 When open, the content script waits for assistant generation to finish and the message text to stabilize before extracting complete tags. The latest received task remains visible in the popup; completed execution reports are also shown there and returned to ChatGPT.
 
+### Per-tab profiles
+
+Each ChatGPT browser tab is assigned its own Bridge profile. Open the extension popup while viewing a ChatGPT tab, edit **Profile for this ChatGPT tab**, and save it. Tasks submitted from that tab carry its profile ID, display name, and tab ID. The popup shows that tab's own latest task/report, and the API stores profile metadata so task history can be queried independently at `GET /v1/profiles/{profile_id}/tasks`.
+
+These Bridge profiles separate task history and outputs; they do not create separate OpenClaw CLI profiles, agents, workspaces, or Windows security contexts. All tabs still use the `OPENCLAW_PROFILE` configured in `api/.env`. Chrome tab IDs are session-level identifiers, not permanent ChatGPT account identities.
+
 ## API
 
 All task endpoints except health require:
