@@ -383,8 +383,10 @@
       const endpoint = (saved.endpoint || "http://127.0.0.1:8765").replace(/\\/$/, "");
       const token = (saved.token || "").trim();
       if (!token) return;
+      const identity = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-current-tab-id" });
+      if (!identity?.ok || !Number.isInteger(identity.tabId)) return;
       const response = await fetch(endpoint + "/v1/cross-convo/inbox?tab_id=" +
-        encodeURIComponent(String((await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" })).tabId ?? "")), {
+        encodeURIComponent(String(identity.tabId)), {
         headers: { "Authorization": "Bearer " + token }
       });
       if (!response.ok) return;
