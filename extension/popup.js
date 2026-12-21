@@ -8,6 +8,7 @@ const deleteReportButton = document.querySelector("#delete-report");
 const openButton = document.querySelector("#run");
 const closeButton = document.querySelector("#stop");
 
+// Avoid overwriting saved values before restore() has finished loading them.
 let restoreComplete = false;
 let settingsWrite = Promise.resolve();
 let latestReport = "";
@@ -59,6 +60,7 @@ function currentSettings() {
   };
 }
 
+// Serialize writes so rapid input events cannot save stale settings out of order.
 function persistSettings(showConfirmation = false) {
   if (!restoreComplete) return settingsWrite;
   settingsWrite = settingsWrite.catch(() => {})
@@ -73,6 +75,7 @@ async function getActiveTab() {
   return tabs[0] || null;
 }
 
+// Commands go only to the active ChatGPT tab, where the content script is installed.
 async function sendBridgeCommand(type) {
   const tab = await getActiveTab();
   if (!tab?.id || !/^https:\/\/chatgpt\.com\//.test(tab.url || "")) {
@@ -87,6 +90,7 @@ async function sendBridgeCommand(type) {
   }
 }
 
+// Restore connection details, Bridge state, and the latest task when the popup opens.
 async function restore() {
   try {
     const saved = await chrome.storage.local.get([
@@ -146,6 +150,7 @@ copyButton.addEventListener("click", async () => {
 });
 
 // Delete only the latest completed/failed report from the API and this popup's saved state.
+// Delete the API ledger entry and popup copy, while preserving connection settings.
 deleteReportButton.addEventListener("click", async () => {
   const saved = await chrome.storage.local.get(["endpoint", "token", "bridgeLastResult"]);
   const latest = saved.bridgeLastResult;
