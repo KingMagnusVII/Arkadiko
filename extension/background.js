@@ -1,8 +1,8 @@
 // Extension service worker: authenticated local API handoff and result polling.
 const DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
 // Check twice per second; keep the overall wait ceiling at the previous ~330 seconds.
-const POLL_INTERVAL_MS = 500;
-const MAX_POLL_ATTEMPTS = 660;
+const POLL_INTERVAL_MS = 250;
+const MAX_POLL_ATTEMPTS = 1320;
 
 // Read settings at request time so popup edits apply without restarting the worker.
 async function getConnection() {
@@ -63,7 +63,7 @@ async function runTask(taskId, task, tabId) {
     let result = null;
     // Bound the wait even if the API never reports completion.
     for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
-      await delay(POLL_INTERVAL_MS);
+      if (attempt > 0) await delay(POLL_INTERVAL_MS);
       result = await apiRequest("/v1/tasks/" + encodeURIComponent(taskId));
       if (result.status === "completed" || result.status === "failed") break;
     }
