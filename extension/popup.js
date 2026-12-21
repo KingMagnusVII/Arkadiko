@@ -136,7 +136,8 @@ async function ensureActiveProfile() {
 
 async function refreshActiveBridgeState() {
   const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
-  paintBridgeOpen(activeTabId != null && bridgeTabStates[String(activeTabId)] === true);
+  const profileTabId = selectedProfile?.tabId;
+  paintBridgeOpen(profileTabId != null && bridgeTabStates[String(profileTabId)] === true);
 }
 
 function renderProfileOptions() {
@@ -176,6 +177,7 @@ async function selectProfile(profileId) {
   renderProfileOptions();
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
+  await refreshActiveBridgeState();
 }
 
 async function saveSelectedProfile() {
@@ -199,12 +201,16 @@ async function saveSelectedProfile() {
 }
 
 async function sendBridgeCommand(type) {
-  const tab = await getActiveTab();
+  const targetTabId = selectedProfile?.tabId;
+  if (!Number.isInteger(targetTabId)) {
+    throw new Error("Select a valid tab profile first.");
+  }
+  const tab = await chrome.tabs.get(targetTabId);
   if (!tab?.id || !/^https:\/\/chatgpt\.com\//.test(tab.url || "")) {
-    throw new Error("Open your ChatGPT conversation first.");
+    throw new Error("The selected profile's ChatGPT tab is no longer available.");
   }
   try {
-    const response = await chrome.tabs.sendMessage(tab.id, { type });
+    const response = await chrome.tabs.sendMessage(targetTabId, { type });
     if (response?.ok === false) throw new Error(response.error || "Bridge command failed.");
     return response;
   } catch (error) {
@@ -295,10 +301,9 @@ saveProfileButton.addEventListener("click", () => saveSelectedProfile().catch(er
 openButton.addEventListener("click", async () => {
   try {
     await persistSettings();
-    if (selectedProfile?.id === activeProfile?.id) await saveSelectedProfile();
     await sendBridgeCommand("openclaw-bridge-open");
-    paintBridgeOpen(true);
-    setStatus("Bridge open for current tab profile “" + activeProfile.name + "”.", "working");
+    await refreshActiveBridgeState();
+    setStatus("Bridge open for profile “" + selectedProfile.name + "” (Tab " + selectedProfile.tabId + ").", "working");
   } catch (error) {
     setStatus(error.message, "error");
   }
@@ -307,11 +312,8 @@ openButton.addEventListener("click", async () => {
 closeButton.addEventListener("click", async () => {
   try {
     await sendBridgeCommand("openclaw-bridge-close");
-    await chrome.storage.local.set({
-      bridgeLastStatus: { message: "Bridge closed for this tab. New tagged tasks will not be handed off here.", kind: "neutral" }
-    });
-    paintBridgeOpen(false);
-    setStatus("Bridge closed.");
+    await refreshActiveBridgeState();
+    setStatus("Bridge closed for profile “" + selectedProfile.name + "” (Tab " + selectedProfile.tabId + ").");
   } catch (error) {
     setStatus(error.message, "error");
   }
