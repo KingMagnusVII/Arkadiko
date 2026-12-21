@@ -175,13 +175,19 @@ These Bridge profiles separate task history and outputs; they do not create sepa
 
 ### Cross-conversation pings
 
-A ChatGPT tab can send a message to another open ChatGPT tab by including a complete tag in a new assistant response:
+Any open ChatGPT tab can send a message to another open ChatGPT tab, and the recipient can ping back to the sender. Pings are explicit: include a complete `<ping ...>...</ping>` tag in a new assistant response.
+
+For example, from a tab whose saved profile is `Main`, send a message to the tab named `Research`:
 
 ```text
-<ping magnus>Can you review the API changes and report any issues?</ping>
+<ping Research>Can you review the API changes and report any issues?</ping>
 ```
 
-The name after `ping` must exactly match one recipient tab's saved profile name (case-insensitive); profile names must be unique. The extension queues the message in the API's SQLite database. The recipient tab checks its inbox and submits the message to its ChatGPT conversation only when ChatGPT is not generating and its composer is empty. Busy tabs and tabs with an existing draft leave the ping queued. This feature is independent of the OpenClaw Bridge Open/Close switch, but requires the local API and a configured Bridge token.
+The name after `ping` must match exactly one recipient tab's saved profile name (matching is case-insensitive), and profile names must be unique. To reply, the recipient uses the sender tab's profile name in a new assistant response. For example, the `Research` tab can send `<ping Main>Hi! I received your message.</ping>` to reply to `Main`. This supports back-and-forth communication, but replies are not automatic: ChatGPT must explicitly produce another ping tag.
+
+The extension queues each message in the local API's SQLite database. Each recipient tab polls its own inbox and submits queued messages into its ChatGPT conversation only when ChatGPT is not generating and its composer is empty. If the recipient is busy or has an existing draft, the message remains queued until the tab is available. Delivery is acknowledged after submission. Inbox polling and acknowledgements are routed through the extension background worker, which makes the local API requests with the extension's host permissions rather than relying on cross-origin requests from the ChatGPT page.
+
+Pings are independent of the OpenClaw Bridge Open/Close switch. Both tabs must be open with the extension active, have distinct saved profile names, and use the same running local API with a configured Bridge token. The API normally runs at `http://127.0.0.1:8765`. The extension does not grant one ChatGPT page direct access to another; the local API acts as the shared message queue.
 
 ## API
 
