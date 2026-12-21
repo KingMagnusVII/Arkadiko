@@ -1,7 +1,8 @@
 // Extension service worker: authenticated local API handoff and result polling.
 const DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
-const POLL_INTERVAL_MS = 2000;
-const MAX_POLL_ATTEMPTS = 165;
+// Check twice per second; keep the overall wait ceiling at the previous ~330 seconds.
+const POLL_INTERVAL_MS = 500;
+const MAX_POLL_ATTEMPTS = 660;
 
 // Read settings at request time so popup edits apply without restarting the worker.
 async function getConnection() {
