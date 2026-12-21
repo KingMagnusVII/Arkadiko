@@ -1,0 +1,125 @@
+"""Cross-conversation message queue for named ChatGPT tab profiles.
+
+Messages are persisted in SQLite until the receiving tab confirms that ChatGPT
+accepted the message. A busy tab simply leaves its inbox item queued.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Callable, ContextManager
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
+    """Create the durable, per-tab message queue."""
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS cross_convo_messages (
+            message_id TEXT PRIMARY KEY,
+            source_tab_id INTEGER NOT NULL,
+            target_tab_id INTEGER NOT NULL,
+            target_profile_name TEXT NOT NULL,
+            message TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued',
+            created_at TEXT NOT NULL,
+            delivered_at TEXT
+        )"""
+    )
+    db.execute(
+        """CREATE INDEX IF NOT EXISTS idx_cross_convo_inbox
+           ON cross_convo_messages(target_tab_id, status, created_at)"""
+    )
+
+
+class PingRequest(BaseModel):
+    source_tab_id: int = Field(ge=0)
+    target_tab_id: int = Field(ge=0)
+    target_profile_name: str = Field(min_length=1, max_length=80)
+    message: str = Field(min_length=1, max_length=12000)
+
+
+class AcknowledgeRequest(BaseModel):
+    tab_id: int = Field(ge=0)
+
+
+def create_cross_convo_router(
+    db_connection: Callable[[], ContextManager[sqlite3.Connection]],
+    require_token: Callable[..., None],
+) -> APIRouter:
+    """Build authenticated send, inbox, and acknowledgement routes."""
+    router = APIRouter()
+
+    @router.post("/v1/cross-convo/messages", status_code=202,
+                 dependencies=[Depends(require_token)])
+    async def send_message(body: PingRequest) -> dict[str, Any]:
+        message = body.message.strip()
+        profile_name = body.target_profile_name.strip()
+        if not message or not profile_name:
+            raise HTTPException(status_code=422, detail="Target and message cannot be blank.")
+        if body.source_tab_id == body.target_tab_id:
+            raise HTTPException(status_code=422, detail="A tab cannot ping itself.")
+        message_id = str(uuid.uuid4())
+        created_at = utc_now()
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            db.execute(
+                """INSERT INTO cross_convo_messages(
+                    message_id, source_tab_id, target_tab_id, target_profile_name,
+                    message, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
+                (message_id, body.source_tab_id, body.target_tab_id,
+                 profile_name, message, created_at),
+            )
+        return {"message_id": message_id, "status": "queued", "created_at": created_at}
+
+    @router.get("/v1/cross-convo/inbox", dependencies=[Depends(require_token)])
+    async def get_inbox(
+        tab_id: int = Query(ge=0),
+        limit: int = Query(default=10, ge=1, le=50),
+    ) -> list[dict[str, Any]]:
+        """Return pending messages without removing them from the queue."""
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            rows = db.execute(
+                """SELECT message_id, source_tab_id, target_tab_id,
+                          target_profile_name, message, created_at
+                   FROM cross_convo_messages
+                   WHERE target_tab_id=? AND status='queued'
+                   ORDER BY created_at ASC LIMIT ?""",
+                (tab_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @router.post("/v1/cross-convo/messages/{message_id}/ack",
+                 dependencies=[Depends(require_token)])
+    async def acknowledge_message(
+        message_id: str, body: AcknowledgeRequest
+    ) -> dict[str, str]:
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            row = db.execute(
+                "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Ping message not found.")
+            if row["target_tab_id"] != body.tab_id:
+                raise HTTPException(status_code=403, detail="Only the recipient tab can acknowledge this message.")
+            if row["status"] == "queued":
+                db.execute(
+                    """UPDATE cross_convo_messages
+                       SET status='delivered', delivered_at=?
+                       WHERE message_id=? AND status='queued'""",
+                    (utc_now(), message_id),
+                )
+        return {"message_id": message_id, "status": "delivered"}
+
+    return router
