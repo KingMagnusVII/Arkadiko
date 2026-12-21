@@ -1,10 +1,8 @@
 // Extension service worker: authenticated local API handoff and result polling.
 const DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
-// Check twice per second; keep the overall wait ceiling at the previous ~330 seconds.
 const POLL_INTERVAL_MS = 250;
 const MAX_POLL_ATTEMPTS = 1320;
 
-// Read settings at request time so popup edits apply without restarting the worker.
 async function getConnection() {
   const saved = await chrome.storage.local.get(["endpoint", "token"]);
   const endpoint = (saved.endpoint || DEFAULT_ENDPOINT).replace(/\/$/, "");
@@ -13,7 +11,6 @@ async function getConnection() {
   return { endpoint, token };
 }
 
-// Centralize authentication, JSON headers, and API error handling for every request.
 async function apiRequest(path, options = {}) {
   const { endpoint, token } = await getConnection();
   const response = await fetch(endpoint + path, {
@@ -39,6 +36,8 @@ function delay(ms) {
 function formatReport(task, result) {
   const lines = [
     "OpenClaw execution report",
+    "Profile: " + (result.profile_name || "Default") + " (" + (result.profile_id || "default") + ")",
+    "Source tab: " + (result.tab_id ?? "unknown"),
     "Status: " + (result.status || "unknown").toUpperCase(),
     "Task: " + task,
     "Exit code: " + (result.exit_code ?? "not available"),
@@ -54,14 +53,32 @@ function formatReport(task, result) {
   return lines.join("\n");
 }
 
-// Poll until the agent finishes, then deliver its report to the originating ChatGPT tab.
-async function runTask(taskId, task, tabId) {
+async function getTabProfile(tabId) {
+  const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+  let profile = tabProfiles[String(tabId)];
+  if (!profile?.id) {
+    profile = {
+      id: crypto.randomUUID(),
+      name: "Tab " + tabId,
+      tabId,
+      createdAt: new Date().toISOString()
+    };
+    await chrome.storage.local.set({
+      tabProfiles: { ...tabProfiles, [String(tabId)]: profile }
+    });
+  }
+  return profile;
+}
+
+async function runTask(taskId, task, tabId, profile) {
   try {
     await chrome.storage.local.set({
-      bridgeLastStatus: { message: "OpenClaw is working on the queued task.", kind: "working" }
+      bridgeLastStatus: {
+        message: "OpenClaw is working on the task in profile " + profile.name + ".",
+        kind: "working", profileId: profile.id, tabId
+      }
     });
     let result = null;
-    // Bound the wait even if the API never reports completion.
     for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt += 1) {
       if (attempt > 0) await delay(POLL_INTERVAL_MS);
       result = await apiRequest("/v1/tasks/" + encodeURIComponent(taskId));
@@ -73,40 +90,44 @@ async function runTask(taskId, task, tabId) {
 
     const report = formatReport(task, result);
     await chrome.storage.local.set({
-      bridgeLastResult: { taskId, task, result, report, receivedAt: new Date().toISOString() },
+      bridgeLastResult: {
+        taskId, task, result, report, profileId: profile.id,
+        profileName: profile.name, tabId, receivedAt: new Date().toISOString()
+      },
       bridgeLastStatus: {
-        message: "OpenClaw finished. Submitting its report automatically to ChatGPT.",
-        kind: "working"
+        message: "OpenClaw finished the task for profile " + profile.name + ". Submitting to its originating tab.",
+        kind: "working", profileId: profile.id, tabId
       }
     });
 
     try {
       const delivery = await chrome.tabs.sendMessage(tabId, {
-        type: "openclaw-bridge-insert-result", report
+        type: "openclaw-bridge-insert-result", report, profileId: profile.id
       });
       if (!delivery?.ok || !delivery?.submitted || !delivery?.confirmed) {
         throw new Error(delivery?.error || "ChatGPT did not confirm report submission.");
       }
       await chrome.storage.local.set({
         bridgeLastStatus: {
-          message: "Report submitted and ChatGPT confirmed it accepted the message.",
-          kind: "completed",
-          delivery
+          message: "Report submitted to the originating tab (profile " + profile.name + ").",
+          kind: "completed", profileId: profile.id, tabId, delivery
         }
       });
     } catch (error) {
       await chrome.storage.local.set({
         bridgeLastStatus: {
-          message: "OpenClaw finished, but automatic ChatGPT submission failed: " + error.message +
-            " Keep this tab open; the report is saved in the bridge popup.",
-          kind: "error",
-          deliveryError: error.message
+          message: "OpenClaw finished, but submission to tab " + tabId + " failed: " + error.message +
+            " The report remains saved in the popup.",
+          kind: "error", profileId: profile.id, tabId, deliveryError: error.message
         }
       });
     }
   } catch (error) {
     await chrome.storage.local.set({
-      bridgeLastStatus: { message: "Bridge error: " + error.message, kind: "error" }
+      bridgeLastStatus: {
+        message: "Bridge error for profile " + profile.name + ": " + error.message,
+        kind: "error", profileId: profile.id, tabId
+      }
     });
   }
 }
@@ -119,17 +140,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!task) throw new Error("The tagged task was empty.");
       const tabId = sender.tab?.id;
       if (!Number.isInteger(tabId)) throw new Error("Could not identify the ChatGPT tab that sent this task.");
+      const profile = await getTabProfile(tabId);
       const created = await apiRequest("/v1/tasks", {
         method: "POST",
-        body: JSON.stringify({ task })
+        body: JSON.stringify({
+          task, profile_id: profile.id, profile_name: profile.name, tab_id: tabId
+        })
       });
       await chrome.storage.local.set({
         bridgeLastTaskId: created.task_id,
-        bridgeLastStatus: { message: "Task accepted by the local bridge and queued for OpenClaw.", kind: "queued" }
+        bridgeLastStatus: {
+          message: "Task queued in profile " + profile.name + " (tab " + tabId + ").",
+          kind: "queued", profileId: profile.id, tabId
+        }
       });
-      // Acknowledge the queued task immediately; the agent run continues in the background.
-      runTask(created.task_id, task, tabId);
-      sendResponse({ ok: true, taskId: created.task_id, status: created.status || "queued" });
+      runTask(created.task_id, task, tabId, profile);
+      sendResponse({
+        ok: true, taskId: created.task_id, status: created.status || "queued",
+        profileId: profile.id, profileName: profile.name, tabId
+      });
     } catch (error) {
       sendResponse({ ok: false, error: error.message });
     }
