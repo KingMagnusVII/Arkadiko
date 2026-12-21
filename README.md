@@ -34,6 +34,7 @@ The browser extension popup is the control panel for the local execution bridge.
 .
 ├── api/
 │   ├── main.py
+│   ├── profile_system.py
 │   ├── requirements.txt
 │   └── .env.example
 ├── extension/
@@ -167,7 +168,7 @@ When open, the content script waits for assistant generation to finish and the m
 
 ### Per-tab profiles
 
-Each ChatGPT browser tab is assigned its own Bridge profile. Open the extension popup while viewing a ChatGPT tab, edit **Profile for this ChatGPT tab**, and save it. Tasks submitted from that tab carry its profile ID, display name, and tab ID. The popup shows that tab's own latest task/report, and the API stores profile metadata so task history can be queried independently at `GET /v1/profiles/{profile_id}/tasks`.
+Each ChatGPT browser tab is assigned its own Bridge profile. Backend profile models, SQLite migrations and profile-scoped task-history routes are implemented in `api/profile_system.py`; `api/main.py` imports and registers this module. The browser-side tab identity and popup UI remain in the extension's `background.js`, `content.js` and `popup.js`. Open the extension popup while viewing a ChatGPT tab, edit **Profile for this ChatGPT tab**, and save it. Tasks submitted from that tab carry its profile ID, display name, and tab ID. The popup shows that tab's own latest task/report, and the API stores profile metadata so task history can be queried independently at `GET /v1/profiles/{profile_id}/tasks`.
 
 These Bridge profiles separate task history and outputs; they do not create separate OpenClaw CLI profiles, agents, workspaces, or Windows security contexts. All tabs still use the `OPENCLAW_PROFILE` configured in `api/.env`. Chrome tab IDs are session-level identifiers, not permanent ChatGPT account identities.
 
