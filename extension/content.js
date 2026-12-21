@@ -315,8 +315,8 @@
       }));
     }
     const actual = composerText(composer).trim();
-    if (!actual || (!actual.includes(text.slice(0, Math.min(80, text.length))) && actual.length < text.length * 0.7)) {
-      throw new Error("ChatGPT did not accept the full execution report in its composer.");
+    if (text.trim() && (!actual || (!actual.includes(text.slice(0, Math.min(80, text.length))) && actual.length < text.length * 0.7))) {
+      throw new Error("ChatGPT did not accept the full message in its composer.");
     }
   }
 
