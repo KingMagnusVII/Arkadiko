@@ -171,6 +171,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     })();
     return true;
   }
+  if (message?.type === "openclaw-bridge-send-ping") {
+    (async () => {
+      try {
+        const sourceTabId = sender.tab?.id;
+        const targetName = String(message.targetName || "").trim();
+        const pingText = String(message.message || "").trim();
+        if (!Number.isInteger(sourceTabId)) throw new Error("Could not identify the sending ChatGPT tab.");
+        if (!targetName || !pingText) throw new Error("Ping target and message are required.");
+        const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+        const matches = Object.values(tabProfiles).filter(profile =>
+          profile?.id && String(profile.name || "").trim().toLowerCase() === targetName.toLowerCase()
+        );
+        if (matches.length !== 1) {
+          throw new Error(matches.length
+            ? "More than one tab profile is named '" + targetName + "'. Give the recipient a unique profile name."
+            : "No open ChatGPT tab profile is named '" + targetName + "'.");
+        }
+        const target = matches[0];
+        if (target.tabId === sourceTabId) throw new Error("A tab cannot ping itself.");
+        const targetTab = await chrome.tabs.get(target.tabId);
+        if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
+          throw new Error("The recipient ChatGPT tab is no longer available.");
+        }
+        const created = await apiRequest("/v1/cross-convo/messages", {
+          method: "POST",
+          body: JSON.stringify({
+            source_tab_id: sourceTabId,
+            target_tab_id: target.tabId,
+            target_profile_name: target.name,
+            message: pingText
+          })
+        });
+        sendResponse({ ok: true, ...created, targetTabId: target.tabId, targetName: target.name });
+      } catch (error) {
+        sendResponse({ ok: false, error: error.message });
+      }
+    })();
+    return true;
+  }
   if (message?.type === "openclaw-bridge-get-tab-state" || message?.type === "openclaw-bridge-set-tab-state") {
     (async () => {
       try {
