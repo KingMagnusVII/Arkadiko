@@ -3,6 +3,8 @@
 import sqlite3
 import threading
 import unittest
+import tempfile
+import os
 from datetime import datetime, timedelta, timezone
 
 from cross_convo import ensure_cross_convo_schema, utc_now
@@ -10,7 +12,9 @@ from cross_convo import ensure_cross_convo_schema, utc_now
 
 class CrossConvoReservationTests(unittest.TestCase):
     def setUp(self):
-        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        handle, self.db_path = tempfile.mkstemp(suffix=".sqlite3")
+        os.close(handle)
+        self.db = sqlite3.connect(self.db_path)
         self.db.row_factory = sqlite3.Row
         ensure_cross_convo_schema(self.db)
         self.db.execute(
@@ -24,6 +28,7 @@ class CrossConvoReservationTests(unittest.TestCase):
 
     def tearDown(self):
         self.db.close()
+        os.unlink(self.db_path)
 
     def test_only_one_concurrent_claim_succeeds(self):
         barrier = threading.Barrier(2)
@@ -31,18 +36,20 @@ class CrossConvoReservationTests(unittest.TestCase):
         lock = threading.Lock()
 
         def claim():
-            connection = sqlite3.connect(":memory:")
-            connection.close()
-            barrier.wait()
-            with lock:
-                cursor = self.db.execute(
+            connection = sqlite3.connect(self.db_path, timeout=5)
+            try:
+                barrier.wait()
+                cursor = connection.execute(
                     """UPDATE cross_convo_messages
                        SET status='reserved', reserved_at=?
                        WHERE message_id='ping-1' AND target_tab_id=2 AND status='queued'""",
                     (utc_now(),),
                 )
-                self.db.commit()
-                outcomes.append(cursor.rowcount)
+                connection.commit()
+                with lock:
+                    outcomes.append(cursor.rowcount)
+            finally:
+                connection.close()
 
         threads = [threading.Thread(target=claim) for _ in range(2)]
         for thread in threads:
