@@ -665,6 +665,42 @@
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
   const pingRequestIds = new WeakMap();
+  // Keep request IDs across DOM replacement and content-script restarts. A
+  // regenerated assistant turn can otherwise be mistaken for a new ping and
+  // inserted into the recipient queue a second time.
+  async function getPingRequestId(node, key) {
+    let turnIdentity = "";
+    let current = node;
+    for (let depth = 0; current instanceof Element && depth < 7; depth += 1, current = current.parentElement) {
+      turnIdentity = current.getAttribute("data-turn-key") ||
+        current.getAttribute("data-turn-id") ||
+        current.getAttribute("data-message-id") ||
+        current.getAttribute("data-testid") ||
+        current.id || "";
+      if (turnIdentity) break;
+    }
+    if (!turnIdentity) {
+      let localIds = pingRequestIds.get(node);
+      if (!localIds) { localIds = new Map(); pingRequestIds.set(node, localIds); }
+      if (!localIds.has(key)) localIds.set(key, crypto.randomUUID());
+      return localIds.get(key);
+    }
+
+    const storageKey = [location.pathname, turnIdentity, key].join("|");
+    const saved = await chrome.storage.local.get("bridgePingRequestIds");
+    const records = saved.bridgePingRequestIds || {};
+    if (records[storageKey]?.id) return records[storageKey].id;
+
+    const id = crypto.randomUUID();
+    const next = { ...records, [storageKey]: { id, createdAt: Date.now() } };
+    const entries = Object.entries(next);
+    if (entries.length > 500) {
+      entries.sort((a, b) => Number(a[1]?.createdAt || 0) - Number(b[1]?.createdAt || 0));
+      for (const [oldKey] of entries.slice(0, entries.length - 500)) delete next[oldKey];
+    }
+    await chrome.storage.local.set({ bridgePingRequestIds: next });
+    return id;
+  }
   function extractPings(text) {
     const pings = [];
     // The only supported cross-chat ping syntax is visible plain text:
