@@ -153,14 +153,14 @@ def create_cross_convo_router(
             # A stale reservation has an unknown owner/outcome. Do not
             # automatically requeue it: the original sender may still resume.
             # Move it to the explicit-review queue instead.
-            reservation_cutoff = (
+            stale_cutoff = (
                 datetime.now(timezone.utc) - timedelta(minutes=2)
             ).isoformat()
             db.execute(
                 """UPDATE cross_convo_messages SET status='uncertain'
                    WHERE target_tab_id=? AND status='reserved'
                      AND reserved_at IS NOT NULL AND reserved_at < ?""",
-                (tab_id, reservation_cutoff),
+                (tab_id, stale_cutoff),
             )
             # A send that remains in progress beyond the safety window has an
             # unknown outcome. Mark it uncertain rather than silently retrying
@@ -169,7 +169,7 @@ def create_cross_convo_router(
                 """UPDATE cross_convo_messages SET status='uncertain'
                    WHERE target_tab_id=? AND status='sending' AND started_at IS NOT NULL
                      AND started_at < ?""",
-                (tab_id, (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()),
+                (tab_id, stale_cutoff),
             )
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id,
@@ -186,6 +186,7 @@ def create_cross_convo_router(
     async def acknowledge_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
+        """Atomically claim a queued ping for exactly one recipient poller."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             row = db.execute(
@@ -216,7 +217,7 @@ def create_cross_convo_router(
     async def start_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
-        """Mark a reserved ping as entering the uncertain submit window."""
+        """Move a claimed ping into the submission window exactly once."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             row = db.execute(
@@ -284,7 +285,7 @@ def create_cross_convo_router(
     async def complete_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
-        """Delete a reserved ping after the recipient confirms delivery."""
+        """Remove a ping after the recipient confirms ChatGPT accepted it."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             row = db.execute(
