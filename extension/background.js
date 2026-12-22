@@ -355,7 +355,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               source_tab_id: sourceTabId,
               target_tab_id: targetTabId,
               target_profile_name: target.name,
-              message: formattedMessage
+              message: pingText
             })
           });
         });
