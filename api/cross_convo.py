@@ -150,14 +150,14 @@ def create_cross_convo_router(
         """Return pending messages without removing them from the queue."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
-            # Recover only abandoned reservations. Never reset a sending item:
-            # once submission starts, its outcome must be resolved explicitly.
+            # A stale reservation has an unknown owner/outcome. Do not
+            # automatically requeue it: the original sender may still resume.
+            # Move it to the explicit-review queue instead.
             reservation_cutoff = (
                 datetime.now(timezone.utc) - timedelta(minutes=2)
             ).isoformat()
             db.execute(
-                """UPDATE cross_convo_messages
-                   SET status='queued', reserved_at=NULL
+                """UPDATE cross_convo_messages SET status='uncertain'
                    WHERE target_tab_id=? AND status='reserved'
                      AND reserved_at IS NOT NULL AND reserved_at < ?""",
                 (tab_id, reservation_cutoff),
