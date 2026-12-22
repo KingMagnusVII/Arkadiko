@@ -140,6 +140,13 @@ def create_cross_convo_router(
                 (tab_id, tab_id),
             )
             deleted_count = cursor.rowcount
+            # Remove matching idempotency records too. Otherwise a retry after
+            # reopening the Bridge is treated as a duplicate with no queue row.
+            db.execute(
+                """DELETE FROM cross_convo_dedup
+                   WHERE source_tab_id=? OR target_tab_id=?""",
+                (tab_id, tab_id),
+            )
         return {"tab_id": tab_id, "deleted_count": deleted_count}
 
     @router.get("/v1/cross-convo/inbox", dependencies=[Depends(require_token)])
