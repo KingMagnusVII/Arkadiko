@@ -69,7 +69,7 @@ function withTabOperation(tabId, operation) {
 }
 function waitForActivePingSubmissions(tabId) {
   const active = activePingSubmissions.get(tabId);
-  return active?.size ? Promise.all(Array.from(active.values())).then(() => undefined) : Promise.resolve();
+  return active?.size ? Promise.all(Array.from(active.values(), item => item.promise)).then(() => undefined) : Promise.resolve();
 }
 async function clearTabPingQueue(tabId) {
   const key = String(tabId);
@@ -219,6 +219,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === "openclaw-bridge-get-ping-inbox" ||
       message?.type === "openclaw-bridge-ack-ping" ||
+      message?.type === "openclaw-bridge-start-ping" ||
       message?.type === "openclaw-bridge-complete-ping") {
     (async () => {
       try {
@@ -258,8 +259,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!Number.isInteger(tabId) || !messageId) { sendResponse({ ok: false, error: "Invalid ping submission identity." }); return; }
       if (message.type === "openclaw-bridge-end-ping-submit") {
         const active = activePingSubmissions.get(tabId);
-        const finish = active?.get(messageId);
-        if (finish) { active.delete(messageId); finish(); }
+        const entry = active?.get(messageId);
+        if (entry) { active.delete(messageId); entry.resolve(); }
         if (active && !active.size) activePingSubmissions.delete(tabId);
         sendResponse({ ok: true });
         return;
@@ -270,11 +271,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           let active = activePingSubmissions.get(tabId);
           if (!active) { active = new Map(); activePingSubmissions.set(tabId, active); }
           if (active.has(messageId)) throw new Error("Ping submission is already active.");
-          let finish;
-          const finished = new Promise(resolve => { finish = resolve; });
-          active.set(messageId, finish);
+          let resolve;
+          const promise = new Promise(done => { resolve = done; });
+          active.set(messageId, { promise, resolve });
           // The close transition waits for this promise before clearing the queue.
-          finished.catch(() => {});
         });
         sendResponse({ ok: true });
       } catch (error) { sendResponse({ ok: false, error: error.message }); }
@@ -427,6 +427,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // A browser tab closing also closes its Bridge. Remove every ping involving
 // that tab, regardless of whether it is queued, sending, or otherwise pending.
+chrome.runtime.onStartup.addListener(() => {
+  retryPendingQueueCleanups().catch(error => console.warn("Pending ping cleanup retry failed", error));
+});
+chrome.runtime.onInstalled.addListener(() => {
+  retryPendingQueueCleanups().catch(error => console.warn("Pending ping cleanup retry failed", error));
+});
+
 chrome.tabs.onRemoved.addListener((tabId) => {
   (async () => {
     const tabKey = String(tabId);
