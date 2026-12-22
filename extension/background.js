@@ -431,6 +431,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // A browser tab closing also closes its Bridge. Remove every ping involving
 // that tab, regardless of whether it is queued, sending, or otherwise pending.
+chrome.alarms.create("bridge-ping-cleanup-retry", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name === "bridge-ping-cleanup-retry") {
+    retryPendingQueueCleanups().catch(error => console.warn("Pending ping cleanup retry failed", error));
+  }
+});
 chrome.runtime.onStartup.addListener(() => {
   retryPendingQueueCleanups().catch(error => console.warn("Pending ping cleanup retry failed", error));
 });
