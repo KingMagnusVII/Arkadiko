@@ -39,6 +39,10 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
     if "started_at" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN started_at TEXT")
     db.execute(
+        """UPDATE cross_convo_messages SET started_at=created_at
+           WHERE status='sending' AND started_at IS NULL"""
+    )
+    db.execute(
         """CREATE TABLE IF NOT EXISTS cross_convo_dedup (
             message_id TEXT PRIMARY KEY,
             source_tab_id INTEGER NOT NULL,
