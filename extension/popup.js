@@ -15,6 +15,7 @@ let activeTabId = null;
 let activeProfile = null;
 let selectedProfile = null;
 let knownProfiles = {};
+let deletedTabProfiles = {};
 let editingProfile = false;
 
 function setStatus(message, kind = "neutral") {
@@ -83,7 +84,9 @@ async function getActiveTab() {
 
 async function ensureActiveProfile() {
   const tab = await getActiveTab();
-  const { tabProfiles: storedProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+  const { tabProfiles: storedProfiles = {}, deletedTabProfiles: deletedProfiles = {} } =
+    await chrome.storage.local.get(["tabProfiles", "deletedTabProfiles"]);
+  deletedTabProfiles = deletedProfiles;
   const tabProfiles = Object.fromEntries(Object.entries(storedProfiles).map(([key, profile]) => [
     key,
     profile?.id && /^Tab \d+$/.test(profile.name || "") ? { ...profile, name: "ChatGPT" } : profile
@@ -116,11 +119,23 @@ async function ensureActiveProfile() {
   }
 
   activeTabId = tab.id;
-  let profile = tabProfiles[String(tab.id)];
-  if (!profile?.id) {
+  const tabKey = String(tab.id);
+  let profile = tabProfiles[tabKey];
+  if (!profile?.id && !deletedTabProfiles[tabKey]) {
     profile = { id: crypto.randomUUID(), name: "ChatGPT", tabId: tab.id, createdAt: new Date().toISOString() };
-    knownProfiles = { ...tabProfiles, [String(tab.id)]: profile };
+    knownProfiles = { ...tabProfiles, [tabKey]: profile };
     await chrome.storage.local.set({ tabProfiles: knownProfiles });
+  }
+  if (!profile?.id) {
+    activeProfile = null;
+    selectedProfile = Object.values(knownProfiles).find(item => item?.id) || null;
+    renderProfileOptions();
+    profileInput.disabled = !selectedProfile;
+    profileMeta.textContent = "PROFILE DELETED · Tab " + tab.id;
+    const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
+    renderLatest(saved);
+    await refreshActiveBridgeState();
+    return;
   }
   // A newly registered tab starts explicitly closed. Preserve an existing
   // open state; only initialize tabs that do not yet have a saved state.
@@ -180,8 +195,118 @@ function updateProfileEditState() {
   saveProfileButton.hidden = !editingProfile || !changed;
   profileInput.hidden = !editingProfile;
   editProfileButton.disabled = !selectedProfile;
+  deleteProfileButton.hidden = !selectedProfile;
+  addProfileButton.hidden = !activeTabId || !deletedTabProfiles[String(activeTabId)];
   editProfileButton.setAttribute("aria-label", editingProfile ? "Cancel profile name editing" : "Edit profile name");
   editProfileButton.title = editingProfile ? "Cancel editing" : "Edit profile name";
+}
+
+async function createActiveProfile() {
+  if (!Number.isInteger(activeTabId)) throw new Error("Open a ChatGPT tab before adding its profile.");
+  const tab = await chrome.tabs.get(activeTabId);
+  if (!tab?.url?.startsWith("https://chatgpt.com/")) {
+    throw new Error("The active tab is no longer a ChatGPT tab.");
+  }
+  const key = String(activeTabId);
+  const { tabProfiles = {}, deletedTabProfiles: deleted = {} } =
+    await chrome.storage.local.get(["tabProfiles", "deletedTabProfiles"]);
+  const profile = {
+    id: crypto.randomUUID(),
+    name: "ChatGPT",
+    tabId: activeTabId,
+    createdAt: new Date().toISOString()
+  };
+  const nextDeleted = { ...deleted };
+  delete nextDeleted[key];
+  const nextProfiles = { ...tabProfiles, [key]: profile };
+  await chrome.storage.local.set({ tabProfiles: nextProfiles, deletedTabProfiles: nextDeleted });
+  deletedTabProfiles = nextDeleted;
+  knownProfiles = nextProfiles;
+  activeProfile = profile;
+  selectedProfile = profile;
+  editingProfile = false;
+  profileInput.disabled = false;
+  profileMeta.textContent = "TAB " + activeTabId;
+  renderProfileOptions();
+  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
+  renderLatest(saved);
+  await refreshActiveBridgeState();
+  setStatus("Profile added for this ChatGPT tab.");
+}
+
+async function deleteSelectedProfile() {
+  if (!selectedProfile) return;
+  const profile = selectedProfile;
+  const tabKey = String(profile.tabId);
+  if (!window.confirm(
+    "Delete the profile “" + profile.name + "”? Its saved report and queued task will also be removed. The ChatGPT tab will stay open."
+  )) return;
+
+  try {
+    // Disable the Bridge first so this tab cannot continue sending or receiving pings.
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-set-tab-state-for-tab",
+        tabId: profile.tabId,
+        enabled: false
+      });
+      if (response?.ok === false && !/no longer available/i.test(response.error || "")) {
+        throw new Error(response.error || "Could not close the selected tab's Bridge.");
+      }
+    } catch (error) {
+      // A tab that has already closed can still have its stale profile removed.
+      if (!/tab|receiving end|no longer available|not found/i.test(error.message || "")) throw error;
+    }
+
+    const {
+      tabProfiles = {},
+      deletedTabProfiles: deleted = {},
+      bridgeTabStates = {},
+      bridgeProfileResults = {},
+      bridgeProfileQueuedTasks = {}
+    } = await chrome.storage.local.get([
+      "tabProfiles", "deletedTabProfiles", "bridgeTabStates",
+      "bridgeProfileResults", "bridgeProfileQueuedTasks"
+    ]);
+    if (tabProfiles[tabKey]?.id !== profile.id) {
+      throw new Error("This profile is no longer registered. Refresh the popup.");
+    }
+
+    const nextProfiles = { ...tabProfiles };
+    const nextDeleted = { ...deleted, [tabKey]: true };
+    const nextStates = { ...bridgeTabStates, [tabKey]: false };
+    const nextResults = { ...bridgeProfileResults };
+    const nextQueued = { ...bridgeProfileQueuedTasks };
+    delete nextProfiles[tabKey];
+    delete nextResults[profile.id];
+    delete nextQueued[profile.id];
+    await chrome.storage.local.set({
+      tabProfiles: nextProfiles,
+      deletedTabProfiles: nextDeleted,
+      bridgeTabStates: nextStates,
+      bridgeProfileResults: nextResults,
+      bridgeProfileQueuedTasks: nextQueued
+    });
+
+    deletedTabProfiles = nextDeleted;
+    knownProfiles = nextProfiles;
+    if (activeProfile?.id === profile.id) activeProfile = null;
+    if (selectedProfile?.id === profile.id) {
+      selectedProfile = Object.values(nextProfiles).find(item => item?.id) || null;
+    }
+    editingProfile = false;
+    profileInput.disabled = !selectedProfile;
+    profileMeta.textContent = activeTabId === profile.tabId
+      ? "PROFILE DELETED · Tab " + profile.tabId
+      : selectedProfile ? "TAB " + selectedProfile.tabId : "No profiles";
+    renderProfileOptions();
+    const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
+    renderLatest(saved);
+    await refreshActiveBridgeState();
+    setStatus("Deleted profile “" + profile.name + "”. The ChatGPT tab remains open.");
+  } catch (error) {
+    setStatus("Could not delete profile: " + error.message, "error");
+  }
 }
 
 async function selectProfile(profileId) {
@@ -246,6 +371,20 @@ profileMeta.id = "profile-meta";
 profileMeta.style.cssText = "color:#777;font:10px/1.4 ui-monospace,monospace;letter-spacing:.04em";
 const profileControls = document.createElement("div");
 profileControls.className = "profile-controls";
+const deleteProfileButton = document.createElement("button");
+deleteProfileButton.type = "button";
+deleteProfileButton.className = "profile-icon-button secondary";
+deleteProfileButton.setAttribute("aria-label", "Delete tab profile");
+deleteProfileButton.title = "Delete tab profile";
+deleteProfileButton.hidden = true;
+deleteProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 5v5m4-5v5"/></svg>';
+const addProfileButton = document.createElement("button");
+addProfileButton.type = "button";
+addProfileButton.className = "profile-icon-button secondary";
+addProfileButton.setAttribute("aria-label", "Add profile for this tab");
+addProfileButton.title = "Add profile for this tab";
+addProfileButton.hidden = true;
+addProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 const editProfileButton = document.createElement("button");
 editProfileButton.type = "button";
 editProfileButton.className = "profile-icon-button secondary";
@@ -259,7 +398,7 @@ saveProfileButton.setAttribute("aria-label", "Save profile name");
 saveProfileButton.title = "Save profile name";
 saveProfileButton.hidden = true;
 saveProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
-profileControls.append(editProfileButton, saveProfileButton);
+profileControls.append(deleteProfileButton, editProfileButton, saveProfileButton, addProfileButton);
 profileDetails.append(profileMeta, profileControls);
 const profileInput = document.createElement("input");
 profileInput.id = "profile-name";
@@ -311,6 +450,8 @@ editProfileButton.addEventListener("click", () => {
 });
 profileInput.addEventListener("input", updateProfileEditState);
 saveProfileButton.addEventListener("click", () => saveSelectedProfile().catch(error => setStatus(error.message, "error")));
+deleteProfileButton.addEventListener("click", () => deleteSelectedProfile());
+addProfileButton.addEventListener("click", () => createActiveProfile().catch(error => setStatus(error.message, "error")));
 
 openButton.addEventListener("click", async () => {
   const requestedProfile = selectedProfile;
@@ -402,6 +543,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes.bridgeProfileQueuedTasks || changes.bridgeProfileResults) {
     chrome.storage.local.get(["bridgeProfileQueuedTasks", "bridgeProfileResults"]).then(renderLatest);
+  }
+  if (changes.deletedTabProfiles) {
+    deletedTabProfiles = changes.deletedTabProfiles.newValue || {};
+    updateProfileEditState();
   }
   if (changes.tabProfiles) {
     knownProfiles = changes.tabProfiles.newValue || {};
