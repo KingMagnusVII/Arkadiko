@@ -103,7 +103,12 @@ async function retryPendingQueueCleanups(tabId = null) {
 }
 async function setBridgeState(tabId, enabled) {
   return withTabOperation(tabId, async () => {
-    if (enabled) await retryPendingQueueCleanups(tabId);
+    if (enabled) {
+      // Treat every enable as a fresh Bridge session. Clear any queue rows
+      // left by a previous session before inbox polling can resume, even if
+      // the earlier close cleanup appeared to succeed.
+      await clearTabPingQueue(tabId);
+    }
     const saved = await chrome.storage.local.get("bridgeTabStates");
     await chrome.storage.local.set({ bridgeTabStates: { ...(saved.bridgeTabStates || {}), [String(tabId)]: enabled } });
     let clearedPingCount = 0;
