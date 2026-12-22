@@ -209,6 +209,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const state = await setBridgeState(tabId, message.enabled === true);
           sendResponse({ ok: true, tabId, ...state });
         } else {
+          await retryPendingQueueCleanups(tabId).catch(error => console.warn("Pending ping cleanup retry failed", tabId, error));
           sendResponse({ ok: true, enabled: await isBridgeEnabledForTab(tabId), tabId });
         }
       } catch (error) {
@@ -381,6 +382,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const state = await setBridgeState(tabId, message.enabled === true);
           sendResponse({ ok: true, ...state });
         } else {
+          await retryPendingQueueCleanups(tabId).catch(error => console.warn("Pending ping cleanup retry failed", tabId, error));
           sendResponse({ ok: true, enabled: await isBridgeEnabledForTab(tabId) });
         }
       } catch (error) {
@@ -439,6 +441,11 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   (async () => {
     const tabKey = String(tabId);
+    try {
+      await setBridgeState(tabId, false);
+    } catch (error) {
+      console.warn("Could not finish in-flight ping submissions for closed tab", tabId, error);
+    }
     try {
       const { bridgeTabStates = {}, deletedTabProfiles = {} } =
         await chrome.storage.local.get(["bridgeTabStates", "deletedTabProfiles"]);
