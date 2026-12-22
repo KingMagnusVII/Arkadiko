@@ -81,15 +81,19 @@ function withTabOperations(tabIds, operation) {
   return acquire(0);
 }
 async function clearTabPingQueue(tabId) {
-  const key = String(tabId);
-  const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
-  await chrome.storage.local.set({ bridgePendingQueueCleanup: { ...(saved.bridgePendingQueueCleanup || {}), [key]: true } });
-  const result = await apiRequest("/v1/cross-convo/queue?tab_id=" + encodeURIComponent(key), { method: "DELETE" });
-  const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
-  const next = { ...(latest.bridgePendingQueueCleanup || {}) };
-  delete next[key];
-  await chrome.storage.local.set({ bridgePendingQueueCleanup: next });
-  return Number(result.deleted_count) || 0;
+  // Serialize storage read/modify/write operations across tabs so concurrent
+  // cleanups cannot overwrite each other's pending-retry markers.
+  return withTabOperation(-1, async () => {
+    const key = String(tabId);
+    const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
+    await chrome.storage.local.set({ bridgePendingQueueCleanup: { ...(saved.bridgePendingQueueCleanup || {}), [key]: true } });
+    const result = await apiRequest("/v1/cross-convo/queue?tab_id=" + encodeURIComponent(key), { method: "DELETE" });
+    const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
+    const next = { ...(latest.bridgePendingQueueCleanup || {}) };
+    delete next[key];
+    await chrome.storage.local.set({ bridgePendingQueueCleanup: next });
+    return Number(result.deleted_count) || 0;
+  });
 }
 async function retryPendingQueueCleanups(tabId = null) {
   const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
