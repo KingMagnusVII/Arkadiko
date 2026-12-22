@@ -71,6 +71,15 @@ function waitForActivePingSubmissions(tabId) {
   const active = activePingSubmissions.get(tabId);
   return active?.size ? Promise.all(Array.from(active.values(), item => item.promise)).then(() => undefined) : Promise.resolve();
 }
+
+// Acquire both tab locks in numeric order so simultaneous cross-pings cannot deadlock.
+function withTabOperations(tabIds, operation) {
+  const orderedIds = [...new Set(tabIds)].sort((a, b) => a - b);
+  const acquire = index => index >= orderedIds.length
+    ? operation()
+    : withTabOperation(orderedIds[index], () => acquire(index + 1));
+  return acquire(0);
+}
 async function clearTabPingQueue(tabId) {
   const key = String(tabId);
   const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
@@ -326,46 +335,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (Number(sourceProfile.tabId) !== sourceTabId) {
           throw new Error("The sender profile does not match the current browser tab.");
         }
-        const formattedMessage =
-          "To: " + target.name + "\n" +
-          "From: " + sourceProfile.name + "\n\n" +
-          pingText;
-        const targetTab = await chrome.tabs.get(targetTabId);
-        if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
-          throw new Error("The recipient ChatGPT tab is no longer available.");
-        }
-        const requestId = String(message.requestId || "").trim();
-        if (!requestId) throw new Error("Ping request ID is required for duplicate-safe delivery.");
-        const created = await apiRequest("/v1/cross-convo/messages", {
-          method: "POST",
-          body: JSON.stringify({
-            message_id: requestId,
-            source_tab_id: sourceTabId,
-            target_tab_id: targetTabId,
-            target_profile_name: target.name,
-            message: formattedMessage
-          })
-        });
-        // Recheck after insertion to close the race with either tab's Bridge
-        // being closed while the network request was in flight.
-        const senderStillOpen = await isBridgeEnabledForTab(sourceTabId);
-        const recipientStillOpen = await isBridgeEnabledForTab(targetTabId);
-        if (!senderStillOpen || !recipientStillOpen) {
-          for (const tabId of [sourceTabId, targetTabId]) {
-            if (!(await isBridgeEnabledForTab(tabId))) {
-              try {
-                await apiRequest(
-                  "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(String(tabId)),
-                  { method: "DELETE" }
-                );
-              } catch (_) {
-                // Closing the Bridge still takes priority; its own close handler
-                // will also attempt queue cleanup.
-              }
-            }
+        // Serialize insertion against both Bridge-close cleanup operations.
+        // Once this lock is released, a close can safely delete the new queue row.
+        const created = await withTabOperations([sourceTabId, targetTabId], async () => {
+          if (!(await isBridgeEnabledForTab(sourceTabId)) ||
+              !(await isBridgeEnabledForTab(targetTabId))) {
+            throw new Error("A sender or recipient Bridge is closed. The ping was not queued.");
           }
-          throw new Error("A sender or recipient Bridge closed while the ping was being queued. The ping was cancelled.");
-        }
+          const targetTab = await chrome.tabs.get(targetTabId);
+          if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
+            throw new Error("The recipient ChatGPT tab is no longer available.");
+          }
+          const requestId = String(message.requestId || "").trim();
+          if (!requestId) throw new Error("Ping request ID is required for duplicate-safe delivery.");
+          return apiRequest("/v1/cross-convo/messages", {
+            method: "POST",
+            body: JSON.stringify({
+              message_id: requestId,
+              source_tab_id: sourceTabId,
+              target_tab_id: targetTabId,
+              target_profile_name: target.name,
+              message: formattedMessage
+            })
+          });
+        });
         sendResponse({ ok: true, ...created, targetTabId, targetName: target.name });
       } catch (error) {
         sendResponse({ ok: false, error: error.message });
