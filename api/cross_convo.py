@@ -39,6 +39,15 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
     if "started_at" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN started_at TEXT")
     db.execute(
+        """CREATE TABLE IF NOT EXISTS cross_convo_dedup (
+            message_id TEXT PRIMARY KEY,
+            source_tab_id INTEGER NOT NULL,
+            target_tab_id INTEGER NOT NULL,
+            message TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )"""
+    )
+    db.execute(
         """CREATE INDEX IF NOT EXISTS idx_cross_convo_inbox
            ON cross_convo_messages(target_tab_id, status, created_at)"""
     )
@@ -77,27 +86,38 @@ def create_cross_convo_router(
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             cursor = db.execute(
-                """INSERT OR IGNORE INTO cross_convo_messages(
-                    message_id, source_tab_id, target_tab_id, target_profile_name,
-                    message, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
-                (message_id, body.source_tab_id, body.target_tab_id,
-                 profile_name, message, created_at),
+                """INSERT OR IGNORE INTO cross_convo_dedup(
+                    message_id, source_tab_id, target_tab_id, message, created_at
+                ) VALUES (?, ?, ?, ?, ?)""",
+                (message_id, body.source_tab_id, body.target_tab_id, message, created_at),
             )
-            existing = db.execute(
-                """SELECT source_tab_id, target_tab_id, target_profile_name, message,
-                          status, created_at
-                   FROM cross_convo_messages WHERE message_id=?""",
-                (message_id,),
+            dedup = db.execute(
+                """SELECT source_tab_id, target_tab_id, message, created_at
+                   FROM cross_convo_dedup WHERE message_id=?""", (message_id,),
             ).fetchone()
-            if (existing is None or existing["source_tab_id"] != body.source_tab_id or
-                    existing["target_tab_id"] != body.target_tab_id or
-                    existing["message"] != message):
+            if (dedup is None or dedup["source_tab_id"] != body.source_tab_id or
+                    dedup["target_tab_id"] != body.target_tab_id or dedup["message"] != message):
                 raise HTTPException(status_code=409, detail="Ping ID conflicts with an existing message.")
+            if cursor.rowcount == 1:
+                db.execute(
+                    """INSERT INTO cross_convo_messages(
+                        message_id, source_tab_id, target_tab_id, target_profile_name,
+                        message, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
+                    (message_id, body.source_tab_id, body.target_tab_id,
+                     profile_name, message, created_at),
+                )
+                status = "queued"
+            else:
+                existing = db.execute(
+                    "SELECT status FROM cross_convo_messages WHERE message_id=?", (message_id,),
+                ).fetchone()
+                status = existing["status"] if existing else "already_processed_or_cancelled"
         return {
-            "message_id": message_id, "status": existing["status"],
-            "created_at": existing["created_at"], "duplicate": cursor.rowcount == 0
+            "message_id": message_id, "status": status,
+            "created_at": dedup["created_at"], "duplicate": cursor.rowcount == 0
         }
+
 
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
     async def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
