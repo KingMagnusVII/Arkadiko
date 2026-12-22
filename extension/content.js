@@ -424,22 +424,33 @@
       throw error;
     }
 
-    // Reserve before clicking to prevent retries/duplicates. Queue cleanup
-    // also removes 'sending' reservations if the Bridge closes mid-flight.
-    send.click();
-    await waitFor(() => {
-      const current = findComposer();
-      return (current && !composerText(current).trim()) || generationActive();
-    }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping remains reserved to prevent duplicate delivery; check the conversation.");
-    const completed = await chrome.runtime.sendMessage({
-      type: "openclaw-bridge-complete-ping",
-      messageId,
-      tabId
+    // Coordinate the final submit window with Bridge closure.
+    const begin = await chrome.runtime.sendMessage({
+      type: "openclaw-bridge-begin-ping-submit", messageId
     });
-    if (!completed?.ok) {
-      throw new Error(completed?.error || "Ping was submitted, but delivery could not be finalized.");
+    if (!begin?.ok) {
+      const current = findComposer();
+      if (current && composerText(current).trim() === String(messageText).trim()) setComposerText(current, "");
+      throw new Error(begin?.error || "Bridge closed before ping submission.");
     }
-    return { ok: true };
+    try {
+      const started = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-start-ping", messageId, tabId
+      });
+      if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
+      send.click();
+      await waitFor(() => {
+        const current = findComposer();
+        return (current && !composerText(current).trim()) || generationActive();
+      }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping remains reserved to prevent duplicate delivery; check the conversation.");
+      const completed = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-complete-ping", messageId, tabId
+      });
+      if (!completed?.ok) throw new Error(completed?.error || "Ping was submitted, but delivery could not be finalized.");
+      return { ok: true };
+    } finally {
+      await chrome.runtime.sendMessage({ type: "openclaw-bridge-end-ping-submit", messageId }).catch(() => {});
+    }
   }
 
   // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
@@ -639,6 +650,7 @@
   const pingTimers = new WeakMap();
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
+  const pingRequestIds = new WeakMap();
   function extractPings(text) {
     const pings = [];
     // The only supported cross-chat ping syntax is visible plain text:
@@ -684,10 +696,15 @@
           const key = JSON.stringify([index, ping.targetName, ping.message]);
           if (processed.has(key)) continue;
           if (!stateReady || !enabled) break;
+          let requestIds = pingRequestIds.get(node);
+          if (!requestIds) { requestIds = new Map(); pingRequestIds.set(node, requestIds); }
+          let requestId = requestIds.get(key);
+          if (!requestId) { requestId = crypto.randomUUID(); requestIds.set(key, requestId); }
           const result = await chrome.runtime.sendMessage({
             type: "openclaw-bridge-send-ping",
             targetName: ping.targetName,
-            message: ping.message
+            message: ping.message,
+            requestId
           });
           if (result?.ok) {
             processed.add(key);
