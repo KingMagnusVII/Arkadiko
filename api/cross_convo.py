@@ -38,9 +38,15 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
     columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_messages)").fetchall()}
     if "started_at" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN started_at TEXT")
+    if "reserved_at" not in columns:
+        db.execute("ALTER TABLE cross_convo_messages ADD COLUMN reserved_at TEXT")
     db.execute(
         """UPDATE cross_convo_messages SET started_at=created_at
            WHERE status='sending' AND started_at IS NULL"""
+    )
+    db.execute(
+        """UPDATE cross_convo_messages SET reserved_at=created_at
+           WHERE status='reserved' AND reserved_at IS NULL"""
     )
     db.execute(
         """CREATE TABLE IF NOT EXISTS cross_convo_dedup (
@@ -144,13 +150,17 @@ def create_cross_convo_router(
         """Return pending messages without removing them from the queue."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
-            # A reserved item has not yet been submitted to ChatGPT. If its
-            # content script disappeared before starting delivery, make it
-            # available again on the next inbox poll.
+            # Recover only abandoned reservations. Never reset a sending item:
+            # once submission starts, its outcome must be resolved explicitly.
+            reservation_cutoff = (
+                datetime.now(timezone.utc) - timedelta(minutes=2)
+            ).isoformat()
             db.execute(
-                """UPDATE cross_convo_messages SET status='queued'
-                   WHERE target_tab_id=? AND status='reserved'""",
-                (tab_id,),
+                """UPDATE cross_convo_messages
+                   SET status='queued', reserved_at=NULL
+                   WHERE target_tab_id=? AND status='reserved'
+                     AND reserved_at IS NOT NULL AND reserved_at < ?""",
+                (tab_id, reservation_cutoff),
             )
             # A send that remains in progress beyond the safety window has an
             # unknown outcome. Mark it uncertain rather than silently retrying
@@ -186,15 +196,19 @@ def create_cross_convo_router(
                 raise HTTPException(status_code=404, detail="Ping message not found.")
             if row["target_tab_id"] != body.tab_id:
                 raise HTTPException(status_code=403, detail="Only the recipient tab can acknowledge this message.")
-            if row["status"] == "queued":
-                db.execute(
-                    """UPDATE cross_convo_messages
-                       SET status='reserved'
-                       WHERE message_id=? AND status='queued'""",
-                    (message_id,),
+            # The conditional UPDATE is the claim: SQLite serializes writers,
+            # so only one concurrent poller can change queued -> reserved.
+            cursor = db.execute(
+                """UPDATE cross_convo_messages
+                   SET status='reserved', reserved_at=?
+                   WHERE message_id=? AND target_tab_id=? AND status='queued'""",
+                (utc_now(), message_id, body.tab_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ping has already been claimed or is no longer available.",
                 )
-            elif row["status"] not in ("reserved", "sending"):
-                raise HTTPException(status_code=409, detail="Ping is not available for acknowledgement.")
         return {"message_id": message_id, "status": "reserved"}
 
     @router.post("/v1/cross-convo/messages/{message_id}/start",
@@ -213,14 +227,17 @@ def create_cross_convo_router(
                 raise HTTPException(status_code=404, detail="Ping message not found.")
             if row["target_tab_id"] != body.tab_id:
                 raise HTTPException(status_code=403, detail="Only the recipient tab can start this message.")
-            if row["status"] == "reserved":
-                db.execute(
-                    """UPDATE cross_convo_messages SET status='sending', started_at=?
-                       WHERE message_id=? AND status='reserved'""",
-                    (utc_now(), message_id),
+            cursor = db.execute(
+                """UPDATE cross_convo_messages
+                   SET status='sending', started_at=?
+                   WHERE message_id=? AND target_tab_id=? AND status='reserved'""",
+                (utc_now(), message_id, body.tab_id),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ping is not reserved for delivery or has already started.",
                 )
-            elif row["status"] != "sending":
-                raise HTTPException(status_code=409, detail="Ping is not reserved for delivery.")
         return {"message_id": message_id, "status": "sending"}
 
     @router.get("/v1/cross-convo/uncertain", dependencies=[Depends(require_token)])
