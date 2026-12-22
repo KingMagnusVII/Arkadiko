@@ -145,6 +145,7 @@ async def run_openclaw(task_id: str, task: str) -> None:
         )
 
     try:
+        # Pass task text as an argument, never through a shell command string.
         command = [OPENCLAW_COMMAND]
         if OPENCLAW_ENTRYPOINT:
             command.append(OPENCLAW_ENTRYPOINT)
@@ -207,6 +208,7 @@ async def health() -> dict[str, str]:
 
 @app.post("/v1/tasks", dependencies=[Depends(require_token)], status_code=202)
 async def submit_task(body: TaskRequest) -> dict[str, str]:
+    """Persist a task and start its OpenClaw process in the background."""
     task = body.task.strip()
     if not task:
         raise HTTPException(status_code=422, detail="Task cannot be blank.")
@@ -231,6 +233,7 @@ app.include_router(create_cross_convo_router(db_connection, require_token))
 
 @app.get("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
 async def get_task(task_id: str) -> dict[str, Any]:
+    """Return the persisted state and output for one task."""
     with db_connection() as db:
         row = db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
     if row is None:
@@ -240,6 +243,7 @@ async def get_task(task_id: str) -> dict[str, Any]:
 
 @app.delete("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
 async def delete_task(task_id: str) -> dict[str, str]:
+    """Delete a task only after execution reaches a terminal state."""
     with db_connection() as db:
         row = db.execute(
             "SELECT status FROM tasks WHERE task_id=?", (task_id,)
