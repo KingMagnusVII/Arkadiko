@@ -24,7 +24,10 @@ async function apiRequest(path, options = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail = payload.detail || response.statusText || "Local API request failed.";
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    const message = typeof detail === "string" ? detail : JSON.stringify(detail);
+    // Include the route and status so server-side failures can be isolated
+    // without requiring the user to inspect the API terminal.
+    throw new Error("Bridge API " + response.status + " at " + path + ": " + message);
   }
   return payload;
 }
