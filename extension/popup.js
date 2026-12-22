@@ -239,7 +239,7 @@ async function deleteSelectedProfile() {
   const profile = selectedProfile;
   const tabKey = String(profile.tabId);
   if (!window.confirm(
-    "Delete the profile “" + profile.name + "”? Its saved report and queued task will also be removed. The ChatGPT tab will stay open."
+    "Delete the profile “" + profile.name + "”? Its locally saved report and queued task will be removed. The ChatGPT tab will stay open."
   )) return;
 
   try {
