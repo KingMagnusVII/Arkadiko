@@ -52,7 +52,10 @@ def utc_now() -> str:
 
 def connect_db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DB_PATH)
+    # Multiple tabs poll and update the queue concurrently. Give SQLite a
+    # longer lock wait so transient writer contention does not become HTTP 500.
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    db.execute("PRAGMA busy_timeout = 30000")
     db.row_factory = sqlite3.Row
     return db
 
