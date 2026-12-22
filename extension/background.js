@@ -95,6 +95,10 @@ async function runTask(taskId, task, tabId, profile) {
     }
 
     const report = formatReport(task, result);
+    const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+    // A profile can be deleted while its task is running. Do not recreate its
+    // saved report after deletion (or attach it to a newly created profile).
+    if (tabProfiles[String(tabId)]?.id !== profile.id) return;
     const { bridgeProfileResults = {}, bridgeProfileQueuedTasks = {} } =
       await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
     const profileResult = {
