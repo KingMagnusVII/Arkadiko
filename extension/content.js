@@ -746,10 +746,7 @@
           const key = JSON.stringify([index, ping.targetName, ping.message]);
           if (processed.has(key)) continue;
           if (!stateReady || !enabled) break;
-          let requestIds = pingRequestIds.get(node);
-          if (!requestIds) { requestIds = new Map(); pingRequestIds.set(node, requestIds); }
-          let requestId = requestIds.get(key);
-          if (!requestId) { requestId = crypto.randomUUID(); requestIds.set(key, requestId); }
+          const requestId = await getPingRequestId(node, key);
           const result = await chrome.runtime.sendMessage({
             type: "openclaw-bridge-send-ping",
             targetName: ping.targetName,
