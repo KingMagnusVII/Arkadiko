@@ -44,6 +44,7 @@ class PingRequest(BaseModel):
     target_tab_id: int = Field(ge=0)
     target_profile_name: str = Field(min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=12000)
+    message_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class AcknowledgeRequest(BaseModel):
@@ -66,19 +67,32 @@ def create_cross_convo_router(
             raise HTTPException(status_code=422, detail="Target and message cannot be blank.")
         if body.source_tab_id == body.target_tab_id:
             raise HTTPException(status_code=422, detail="A tab cannot ping itself.")
-        message_id = str(uuid.uuid4())
+        message_id = body.message_id or str(uuid.uuid4())
         created_at = utc_now()
         with db_connection() as db:
             ensure_cross_convo_schema(db)
             db.execute(
-                """INSERT INTO cross_convo_messages(
+                """INSERT OR IGNORE INTO cross_convo_messages(
                     message_id, source_tab_id, target_tab_id, target_profile_name,
                     message, status, created_at
                 ) VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
                 (message_id, body.source_tab_id, body.target_tab_id,
                  profile_name, message, created_at),
             )
-        return {"message_id": message_id, "status": "queued", "created_at": created_at}
+            existing = db.execute(
+                """SELECT source_tab_id, target_tab_id, target_profile_name, message,
+                          status, created_at
+                   FROM cross_convo_messages WHERE message_id=?""",
+                (message_id,),
+            ).fetchone()
+            if (existing is None or existing["source_tab_id"] != body.source_tab_id or
+                    existing["target_tab_id"] != body.target_tab_id or
+                    existing["message"] != message):
+                raise HTTPException(status_code=409, detail="Ping ID conflicts with an existing message.")
+        return {
+            "message_id": message_id, "status": existing["status"],
+            "created_at": existing["created_at"], "duplicate": existing["created_at"] != created_at
+        }
 
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
     async def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
@@ -101,6 +115,14 @@ def create_cross_convo_router(
         """Return pending messages without removing them from the queue."""
         with db_connection() as db:
             ensure_cross_convo_schema(db)
+            # A reserved item has not yet been submitted to ChatGPT. If its
+            # content script disappeared before starting delivery, make it
+            # available again on the next inbox poll.
+            db.execute(
+                """UPDATE cross_convo_messages SET status='queued'
+                   WHERE target_tab_id=? AND status='reserved'""",
+                (tab_id,),
+            )
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id,
                           target_profile_name, message, created_at
@@ -129,10 +151,38 @@ def create_cross_convo_router(
             if row["status"] == "queued":
                 db.execute(
                     """UPDATE cross_convo_messages
-                       SET status='sending'
+                       SET status='reserved'
                        WHERE message_id=? AND status='queued'""",
                     (message_id,),
                 )
+            elif row["status"] not in ("reserved", "sending"):
+                raise HTTPException(status_code=409, detail="Ping is not available for acknowledgement.")
+        return {"message_id": message_id, "status": "reserved"}
+
+    @router.post("/v1/cross-convo/messages/{message_id}/start",
+                 dependencies=[Depends(require_token)])
+    async def start_message(
+        message_id: str, body: AcknowledgeRequest
+    ) -> dict[str, str]:
+        """Mark a reserved ping as entering the uncertain submit window."""
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            row = db.execute(
+                "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Ping message not found.")
+            if row["target_tab_id"] != body.tab_id:
+                raise HTTPException(status_code=403, detail="Only the recipient tab can start this message.")
+            if row["status"] == "reserved":
+                db.execute(
+                    """UPDATE cross_convo_messages SET status='sending'
+                       WHERE message_id=? AND status='reserved'""",
+                    (message_id,),
+                )
+            elif row["status"] != "sending":
+                raise HTTPException(status_code=409, detail="Ping is not reserved for delivery.")
         return {"message_id": message_id, "status": "sending"}
 
     @router.post("/v1/cross-convo/messages/{message_id}/complete",
