@@ -320,6 +320,7 @@ async function selectProfile(profileId) {
   const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
   renderLatest(saved);
   await refreshActiveBridgeState();
+  await refreshUncertainPings();
 }
 
 async function saveSelectedProfile() {
@@ -414,6 +415,75 @@ profileInputHalo.append(profileInput);
 profileSection.append(profileHeading, profileTabs, profileDetails, profileInputHalo);
 document.querySelector(".actions").before(profileSection);
 
+const uncertainPingSection = document.createElement("section");
+uncertainPingSection.className = "section";
+uncertainPingSection.hidden = true;
+const uncertainPingHeading = document.createElement("label");
+uncertainPingHeading.textContent = "Pings needing review";
+const uncertainPingList = document.createElement("div");
+uncertainPingList.style.cssText = "display:grid;gap:8px;margin-top:8px";
+uncertainPingSection.append(uncertainPingHeading, uncertainPingList);
+profileSection.after(uncertainPingSection);
+
+async function refreshUncertainPings() {
+  const tabId = selectedProfile?.tabId;
+  if (!Number.isInteger(tabId)) { uncertainPingSection.hidden = true; return; }
+  const saved = await chrome.storage.local.get(["endpoint", "token"]);
+  const endpoint = (saved.endpoint || "http://127.0.0.1:8765").trim().replace(/\/$/, "");
+  const token = (saved.token || "").trim();
+  if (!token) { uncertainPingSection.hidden = true; return; }
+  try {
+    const response = await fetch(endpoint + "/v1/cross-convo/uncertain?tab_id=" + encodeURIComponent(String(tabId)), {
+      headers: { "Authorization": "Bearer " + token }
+    });
+    if (!response.ok) throw new Error("Could not load uncertain ping deliveries.");
+    const messages = await response.json();
+    uncertainPingList.replaceChildren();
+    uncertainPingSection.hidden = !messages.length;
+    for (const item of messages) {
+      const card = document.createElement("div");
+      card.style.cssText = "padding:9px;border:1px solid var(--border,#8886);border-radius:8px;font-size:12px";
+      const body = document.createElement("div");
+      body.textContent = item.message || ("Ping " + item.message_id);
+      body.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:8px";
+      const actions = document.createElement("div");
+      actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap";
+      const retry = document.createElement("button");
+      retry.type = "button"; retry.className = "secondary";
+      retry.textContent = "Retry after checking chat";
+      retry.addEventListener("click", () => resolveUncertainPing(item.message_id, tabId, true));
+      const discard = document.createElement("button");
+      discard.type = "button"; discard.className = "secondary";
+      discard.textContent = "Discard";
+      discard.addEventListener("click", () => resolveUncertainPing(item.message_id, tabId, false));
+      actions.append(retry, discard);
+      card.append(body, actions);
+      uncertainPingList.append(card);
+    }
+  } catch (error) {
+    uncertainPingSection.hidden = true;
+    console.warn("Could not refresh uncertain ping list", error);
+  }
+}
+async function resolveUncertainPing(messageId, tabId, retry) {
+  const saved = await chrome.storage.local.get(["endpoint", "token"]);
+  const endpoint = (saved.endpoint || "http://127.0.0.1:8765").trim().replace(/\/$/, "");
+  const token = (saved.token || "").trim();
+  try {
+    const response = await fetch(endpoint + "/v1/cross-convo/messages/" + encodeURIComponent(messageId) +
+      "/resolve?retry=" + String(retry), {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ tab_id: tabId })
+      });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.detail || "Could not resolve uncertain ping.");
+    setStatus(retry ? "Ping returned to the queue. It may be delivered again." : "Uncertain ping discarded.",
+      retry ? "working" : "neutral");
+    await refreshUncertainPings();
+  } catch (error) { setStatus("Could not resolve uncertain ping: " + error.message, "error"); }
+}
+
 async function restore() {
   try {
     const saved = await chrome.storage.local.get([
@@ -424,6 +494,7 @@ async function restore() {
     restoreComplete = true;
     await ensureActiveProfile();
     await refreshActiveBridgeState();
+    await refreshUncertainPings();
     setStatus(saved.bridgeLastStatus?.message || "Bridge state loaded for this tab.", saved.bridgeLastStatus?.kind);
   } catch (error) {
     setStatus("Could not load settings: " + error.message, "error");
