@@ -686,20 +686,14 @@
       return localIds.get(key);
     }
 
-    const storageKey = [location.pathname, turnIdentity, key].join("|");
-    const saved = await chrome.storage.local.get("bridgePingRequestIds");
-    const records = saved.bridgePingRequestIds || {};
-    if (records[storageKey]?.id) return records[storageKey].id;
-
-    const id = crypto.randomUUID();
-    const next = { ...records, [storageKey]: { id, createdAt: Date.now() } };
-    const entries = Object.entries(next);
-    if (entries.length > 500) {
-      entries.sort((a, b) => Number(a[1]?.createdAt || 0) - Number(b[1]?.createdAt || 0));
-      for (const [oldKey] of entries.slice(0, entries.length - 500)) delete next[oldKey];
-    }
-    await chrome.storage.local.set({ bridgePingRequestIds: next });
-    return id;
+    const stableKey = [location.pathname, turnIdentity, key].join("|");
+    // Derive the ID deterministically: two overlapping observers or a page
+    // reload must produce the same API idempotency key for the same turn.
+    const digest = await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(stableKey)
+    );
+    return Array.from(new Uint8Array(digest).slice(0, 16))
+      .map(value => value.toString(16).padStart(2, "0")).join("");
   }
   function extractPings(text) {
     const pings = [];
