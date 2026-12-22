@@ -384,12 +384,16 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   (async () => {
     const tabKey = String(tabId);
     try {
-      const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
-      if (Object.prototype.hasOwnProperty.call(bridgeTabStates, tabKey)) {
-        const next = { ...bridgeTabStates };
-        delete next[tabKey];
-        await chrome.storage.local.set({ bridgeTabStates: next });
-      }
+      const { bridgeTabStates = {}, deletedTabProfiles = {} } =
+        await chrome.storage.local.get(["bridgeTabStates", "deletedTabProfiles"]);
+      const nextStates = { ...bridgeTabStates };
+      const nextDeleted = { ...deletedTabProfiles };
+      delete nextStates[tabKey];
+      delete nextDeleted[tabKey];
+      await chrome.storage.local.set({
+        bridgeTabStates: nextStates,
+        deletedTabProfiles: nextDeleted
+      });
     } catch (error) {
       console.warn("Could not clear Bridge state for closed tab", tabId, error);
     }
