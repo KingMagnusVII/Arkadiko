@@ -30,9 +30,14 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
             message TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'queued',
             created_at TEXT NOT NULL,
-            delivered_at TEXT
+            delivered_at TEXT,
+            started_at TEXT
         )"""
     )
+    # Existing installations need this additive migration.
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_messages)").fetchall()}
+    if "started_at" not in columns:
+        db.execute("ALTER TABLE cross_convo_messages ADD COLUMN started_at TEXT")
     db.execute(
         """CREATE INDEX IF NOT EXISTS idx_cross_convo_inbox
            ON cross_convo_messages(target_tab_id, status, created_at)"""
@@ -71,7 +76,7 @@ def create_cross_convo_router(
         created_at = utc_now()
         with db_connection() as db:
             ensure_cross_convo_schema(db)
-            db.execute(
+            cursor = db.execute(
                 """INSERT OR IGNORE INTO cross_convo_messages(
                     message_id, source_tab_id, target_tab_id, target_profile_name,
                     message, status, created_at
@@ -91,7 +96,7 @@ def create_cross_convo_router(
                 raise HTTPException(status_code=409, detail="Ping ID conflicts with an existing message.")
         return {
             "message_id": message_id, "status": existing["status"],
-            "created_at": existing["created_at"], "duplicate": existing["created_at"] != created_at
+            "created_at": existing["created_at"], "duplicate": cursor.rowcount == 0
         }
 
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
@@ -122,6 +127,15 @@ def create_cross_convo_router(
                 """UPDATE cross_convo_messages SET status='queued'
                    WHERE target_tab_id=? AND status='reserved'""",
                 (tab_id,),
+            )
+            # A send that remains in progress beyond the safety window has an
+            # unknown outcome. Mark it uncertain rather than silently retrying
+            # it and risking duplicate delivery.
+            db.execute(
+                """UPDATE cross_convo_messages SET status='uncertain'
+                   WHERE target_tab_id=? AND status='sending' AND started_at IS NOT NULL
+                     AND started_at < ?""",
+                (tab_id, (datetime.now(timezone.utc) - __import__("datetime").timedelta(minutes=2)).isoformat()),
             )
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id,
@@ -177,13 +191,52 @@ def create_cross_convo_router(
                 raise HTTPException(status_code=403, detail="Only the recipient tab can start this message.")
             if row["status"] == "reserved":
                 db.execute(
-                    """UPDATE cross_convo_messages SET status='sending'
+                    """UPDATE cross_convo_messages SET status='sending', started_at=?
                        WHERE message_id=? AND status='reserved'""",
-                    (message_id,),
+                    (utc_now(), message_id),
                 )
             elif row["status"] != "sending":
                 raise HTTPException(status_code=409, detail="Ping is not reserved for delivery.")
         return {"message_id": message_id, "status": "sending"}
+
+    @router.get("/v1/cross-convo/uncertain", dependencies=[Depends(require_token)])
+    async def get_uncertain_messages(tab_id: int = Query(ge=0)) -> list[dict[str, Any]]:
+        """List pings whose submission outcome could not be confirmed safely."""
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            rows = db.execute(
+                """SELECT message_id, source_tab_id, target_tab_id, message, started_at
+                   FROM cross_convo_messages WHERE target_tab_id=? AND status='uncertain'
+                   ORDER BY started_at ASC""", (tab_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @router.post("/v1/cross-convo/messages/{message_id}/resolve",
+                 dependencies=[Depends(require_token)])
+    async def resolve_uncertain_message(
+        message_id: str, body: AcknowledgeRequest, retry: bool = Query(default=False)
+    ) -> dict[str, str]:
+        """Explicitly discard or requeue an uncertain ping after human review."""
+        with db_connection() as db:
+            ensure_cross_convo_schema(db)
+            row = db.execute(
+                "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Ping message not found.")
+            if row["target_tab_id"] != body.tab_id:
+                raise HTTPException(status_code=403, detail="Only the recipient tab can resolve this ping.")
+            if row["status"] != "uncertain":
+                raise HTTPException(status_code=409, detail="Only an uncertain ping can be resolved.")
+            if retry:
+                db.execute(
+                    """UPDATE cross_convo_messages SET status='queued', started_at=NULL
+                       WHERE message_id=? AND status='uncertain'""", (message_id,),
+                )
+            else:
+                db.execute("DELETE FROM cross_convo_messages WHERE message_id=?", (message_id,))
+        return {"message_id": message_id, "status": "queued" if retry else "discarded"}
 
     @router.post("/v1/cross-convo/messages/{message_id}/complete",
                  dependencies=[Depends(require_token)])
