@@ -456,6 +456,7 @@
   // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
   // an unfinished draft leave messages queued for a later poll.
   let pingInboxPollInProgress = false;
+  const reportedUncertainPingIds = new Set();
   async function pollPingInbox() {
     if (!stateReady || !enabled || pingInboxPollInProgress || generationActive()) return;
     pingInboxPollInProgress = true;
@@ -474,6 +475,19 @@
       });
       if (!inboxResult?.ok) {
         throw new Error(inboxResult?.error || "The extension could not retrieve this tab's inbox.");
+      }
+      const uncertainResult = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-get-uncertain-pings", tabId: identity.tabId
+      });
+      if (uncertainResult?.ok) {
+        for (const item of uncertainResult.messages || []) {
+          if (reportedUncertainPingIds.has(item.message_id)) continue;
+          reportedUncertainPingIds.add(item.message_id);
+          await reportStatus(
+            "Ping delivery outcome is uncertain for message " + item.message_id +
+            ". Check the conversation before manually retrying it.", "error"
+          );
+        }
       }
       const inbox = inboxResult.messages || [];
       for (const item of inbox) {
