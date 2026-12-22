@@ -59,6 +59,51 @@ async function isBridgeEnabledForTab(tabId) {
   return bridgeTabStates[String(tabId)] === true;
 }
 
+const tabOperationTails = new Map();
+const activePingSubmissions = new Map();
+function withTabOperation(tabId, operation) {
+  const previous = tabOperationTails.get(tabId) || Promise.resolve();
+  const current = previous.catch(() => {}).then(operation);
+  tabOperationTails.set(tabId, current);
+  return current.finally(() => { if (tabOperationTails.get(tabId) === current) tabOperationTails.delete(tabId); });
+}
+function waitForActivePingSubmissions(tabId) {
+  const active = activePingSubmissions.get(tabId);
+  return active?.size ? Promise.all(Array.from(active.values())).then(() => undefined) : Promise.resolve();
+}
+async function clearTabPingQueue(tabId) {
+  const key = String(tabId);
+  const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
+  await chrome.storage.local.set({ bridgePendingQueueCleanup: { ...(saved.bridgePendingQueueCleanup || {}), [key]: true } });
+  const result = await apiRequest("/v1/cross-convo/queue?tab_id=" + encodeURIComponent(key), { method: "DELETE" });
+  const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
+  const next = { ...(latest.bridgePendingQueueCleanup || {}) };
+  delete next[key];
+  await chrome.storage.local.set({ bridgePendingQueueCleanup: next });
+  return Number(result.deleted_count) || 0;
+}
+async function retryPendingQueueCleanups(tabId = null) {
+  const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
+  const pending = saved.bridgePendingQueueCleanup || {};
+  const keys = tabId === null ? Object.keys(pending) : (pending[String(tabId)] ? [String(tabId)] : []);
+  for (const key of keys) await clearTabPingQueue(Number(key));
+}
+async function setBridgeState(tabId, enabled) {
+  return withTabOperation(tabId, async () => {
+    if (enabled) await retryPendingQueueCleanups(tabId);
+    const saved = await chrome.storage.local.get("bridgeTabStates");
+    await chrome.storage.local.set({ bridgeTabStates: { ...(saved.bridgeTabStates || {}), [String(tabId)]: enabled } });
+    let clearedPingCount = 0;
+    let queueClearError = null;
+    if (!enabled) {
+      await waitForActivePingSubmissions(tabId);
+      try { clearedPingCount = await clearTabPingQueue(tabId); }
+      catch (error) { queueClearError = error.message; }
+    }
+    return { enabled, clearedPingCount, queueClearError };
+  });
+}
+
 async function getTabProfile(tabId) {
   const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
   let profile = tabProfiles[String(tabId)];
@@ -158,33 +203,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const tabId = message.tabId;
         if (!Number.isInteger(tabId)) throw new Error("Select a valid browser tab profile.");
-        const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
         if (message.type === "openclaw-bridge-set-tab-state-for-tab") {
           const tab = await chrome.tabs.get(tabId);
-          if (!tab?.url?.startsWith("https://chatgpt.com/")) {
-            throw new Error("The selected profile's ChatGPT tab is no longer available.");
-          }
-          const enabled = message.enabled === true;
-          const next = { ...bridgeTabStates, [String(tabId)]: enabled };
-          await chrome.storage.local.set({ bridgeTabStates: next });
-          let clearedPingCount = 0;
-          let queueClearError = null;
-          if (!enabled) {
-            try {
-              const cleanup = await apiRequest(
-                "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(String(tabId)),
-                { method: "DELETE" }
-              );
-              clearedPingCount = Number(cleanup.deleted_count) || 0;
-            } catch (error) {
-              queueClearError = error.message;
-            }
-          }
-          // The target content script observes bridgeTabStates changes and
-          // refreshes its own state using sender.tab.id.
-          sendResponse({ ok: true, enabled, tabId, clearedPingCount, queueClearError });
+          if (!tab?.url?.startsWith("https://chatgpt.com/")) throw new Error("The selected profile's ChatGPT tab is no longer available.");
+          const state = await setBridgeState(tabId, message.enabled === true);
+          sendResponse({ ok: true, tabId, ...state });
         } else {
-          sendResponse({ ok: true, enabled: bridgeTabStates[String(tabId)] === true, tabId });
+          sendResponse({ ok: true, enabled: await isBridgeEnabledForTab(tabId), tabId });
         }
       } catch (error) {
         sendResponse({ ok: false, error: error.message });
@@ -213,7 +238,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         const messageId = String(message.messageId || "").trim();
         if (!messageId) throw new Error("A ping message ID is required for acknowledgement.");
-        const action = message.type === "openclaw-bridge-complete-ping" ? "complete" : "ack";
+        const action = message.type === "openclaw-bridge-complete-ping" ? "complete"
+          : message.type === "openclaw-bridge-start-ping" ? "start" : "ack";
         const result = await apiRequest(
           "/v1/cross-convo/messages/" + encodeURIComponent(messageId) + "/" + action,
           { method: "POST", body: JSON.stringify({ tab_id: tabId }) }
@@ -222,6 +248,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch (error) {
         sendResponse({ ok: false, error: error.message });
       }
+    })();
+    return true;
+  }
+  if (message?.type === "openclaw-bridge-begin-ping-submit" || message?.type === "openclaw-bridge-end-ping-submit") {
+    (async () => {
+      const tabId = sender.tab?.id;
+      const messageId = String(message.messageId || "");
+      if (!Number.isInteger(tabId) || !messageId) { sendResponse({ ok: false, error: "Invalid ping submission identity." }); return; }
+      if (message.type === "openclaw-bridge-end-ping-submit") {
+        const active = activePingSubmissions.get(tabId);
+        const finish = active?.get(messageId);
+        if (finish) { active.delete(messageId); finish(); }
+        if (active && !active.size) activePingSubmissions.delete(tabId);
+        sendResponse({ ok: true });
+        return;
+      }
+      try {
+        await withTabOperation(tabId, async () => {
+          if (!(await isBridgeEnabledForTab(tabId))) throw new Error("Bridge closed before ping submission.");
+          let active = activePingSubmissions.get(tabId);
+          if (!active) { active = new Map(); activePingSubmissions.set(tabId, active); }
+          if (active.has(messageId)) throw new Error("Ping submission is already active.");
+          let finish;
+          const finished = new Promise(resolve => { finish = resolve; });
+          active.set(messageId, finish);
+          // The close transition waits for this promise before clearing the queue.
+          finished.catch(() => {});
+        });
+        sendResponse({ ok: true });
+      } catch (error) { sendResponse({ ok: false, error: error.message }); }
     })();
     return true;
   }
@@ -275,9 +331,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!targetTab?.url?.startsWith("https://chatgpt.com/")) {
           throw new Error("The recipient ChatGPT tab is no longer available.");
         }
+        const requestId = String(message.requestId || "").trim();
+        if (!requestId) throw new Error("Ping request ID is required for duplicate-safe delivery.");
         const created = await apiRequest("/v1/cross-convo/messages", {
           method: "POST",
           body: JSON.stringify({
+            message_id: requestId,
             source_tab_id: sourceTabId,
             target_tab_id: targetTabId,
             target_profile_name: target.name,
@@ -316,27 +375,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const tabId = sender.tab?.id;
         if (!Number.isInteger(tabId)) throw new Error("Could not identify the requesting browser tab.");
-        const { bridgeTabStates = {} } = await chrome.storage.local.get("bridgeTabStates");
         if (message.type === "openclaw-bridge-set-tab-state") {
-          const enabled = message.enabled === true;
-          const next = { ...bridgeTabStates, [String(tabId)]: enabled };
-          await chrome.storage.local.set({ bridgeTabStates: next });
-          let clearedPingCount = 0;
-          let queueClearError = null;
-          if (!enabled) {
-            try {
-              const cleanup = await apiRequest(
-                "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(String(tabId)),
-                { method: "DELETE" }
-              );
-              clearedPingCount = Number(cleanup.deleted_count) || 0;
-            } catch (error) {
-              queueClearError = error.message;
-            }
-          }
-          sendResponse({ ok: true, enabled, clearedPingCount, queueClearError });
+          const state = await setBridgeState(tabId, message.enabled === true);
+          sendResponse({ ok: true, ...state });
         } else {
-          sendResponse({ ok: true, enabled: bridgeTabStates[String(tabId)] === true });
+          sendResponse({ ok: true, enabled: await isBridgeEnabledForTab(tabId) });
         }
       } catch (error) {
         sendResponse({ ok: false, error: error.message });
@@ -403,12 +446,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     }
 
     try {
-      await apiRequest(
-        "/v1/cross-convo/queue?tab_id=" + encodeURIComponent(tabKey),
-        { method: "DELETE" }
-      );
+      await clearTabPingQueue(tabId);
     } catch (error) {
-      console.warn("Could not clear pings for closed tab", tabId, error);
+      console.warn("Could not clear pings for closed tab; cleanup will retry", tabId, error);
     }
   })();
 });
