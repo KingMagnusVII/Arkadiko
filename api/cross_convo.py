@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, ContextManager
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -135,7 +135,7 @@ def create_cross_convo_router(
                 """UPDATE cross_convo_messages SET status='uncertain'
                    WHERE target_tab_id=? AND status='sending' AND started_at IS NOT NULL
                      AND started_at < ?""",
-                (tab_id, (datetime.now(timezone.utc) - __import__("datetime").timedelta(minutes=2)).isoformat()),
+                (tab_id, (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()),
             )
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id,
