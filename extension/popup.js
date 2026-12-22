@@ -377,7 +377,7 @@ deleteProfileButton.className = "profile-icon-button secondary";
 deleteProfileButton.setAttribute("aria-label", "Delete tab profile");
 deleteProfileButton.title = "Delete tab profile";
 deleteProfileButton.hidden = true;
-deleteProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 5v5m4-5v5"/></svg>';
+deleteProfileButton.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m5 5v5m4-5v5"/></svg>';
 const addProfileButton = document.createElement("button");
 addProfileButton.type = "button";
 addProfileButton.className = "profile-icon-button secondary";
