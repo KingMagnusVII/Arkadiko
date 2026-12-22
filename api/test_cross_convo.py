@@ -72,7 +72,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
         self.db.execute(
             """UPDATE cross_convo_messages
-               SET status='queued', reserved_at=NULL
+               SET status='uncertain'
                WHERE target_tab_id=2 AND status='reserved'
                  AND reserved_at IS NOT NULL AND reserved_at < ?""",
             (cutoff,),
@@ -83,7 +83,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         ).fetchone()
         self.assertEqual(row["status"], "reserved")
 
-    def test_stale_reservation_is_requeued_but_sending_is_not(self):
+    def test_stale_reservation_becomes_uncertain_but_sending_is_not(self):
         old = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
         self.db.execute(
             """UPDATE cross_convo_messages
@@ -112,7 +112,7 @@ class CrossConvoReservationTests(unittest.TestCase):
                 "SELECT message_id, status FROM cross_convo_messages"
             )
         }
-        self.assertEqual(statuses["ping-1"], "queued")
+        self.assertEqual(statuses["ping-1"], "uncertain")
         self.assertEqual(statuses["ping-2"], "sending")
 
     def test_schema_migrates_reserved_at_column(self):
