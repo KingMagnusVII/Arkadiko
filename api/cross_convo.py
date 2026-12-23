@@ -84,7 +84,7 @@ def create_cross_convo_router(
 
     @router.post("/v1/cross-convo/messages", status_code=202,
                  dependencies=[Depends(require_token)])
-    async def send_message(body: PingRequest) -> dict[str, Any]:
+    def send_message(body: PingRequest) -> dict[str, Any]:
         message = body.message.strip()
         profile_name = body.target_profile_name.strip()
         if not message or not profile_name:
@@ -129,7 +129,7 @@ def create_cross_convo_router(
 
 
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
-    async def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
+    def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
         """Delete all ping records sent or received by the closing tab."""
         with db_connection() as db:
             cursor = db.execute(
@@ -148,7 +148,7 @@ def create_cross_convo_router(
         return {"tab_id": tab_id, "deleted_count": deleted_count}
 
     @router.get("/v1/cross-convo/inbox", dependencies=[Depends(require_token)])
-    async def get_inbox(
+    def get_inbox(
         tab_id: int = Query(ge=0),
         limit: int = Query(default=10, ge=1, le=50),
     ) -> list[dict[str, Any]]:
@@ -203,7 +203,7 @@ def create_cross_convo_router(
 
     @router.post("/v1/cross-convo/messages/{message_id}/ack",
                  dependencies=[Depends(require_token)])
-    async def acknowledge_message(
+    def acknowledge_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
         """Atomically claim a queued ping for exactly one recipient poller."""
@@ -233,7 +233,7 @@ def create_cross_convo_router(
 
     @router.post("/v1/cross-convo/messages/{message_id}/start",
                  dependencies=[Depends(require_token)])
-    async def start_message(
+    def start_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
         """Move a claimed ping into the submission window exactly once."""
@@ -260,7 +260,7 @@ def create_cross_convo_router(
         return {"message_id": message_id, "status": "sending"}
 
     @router.get("/v1/cross-convo/uncertain", dependencies=[Depends(require_token)])
-    async def get_uncertain_messages(tab_id: int = Query(ge=0)) -> list[dict[str, Any]]:
+    def get_uncertain_messages(tab_id: int = Query(ge=0)) -> list[dict[str, Any]]:
         """List pings whose submission outcome could not be confirmed safely."""
         with db_connection() as db:
             rows = db.execute(
@@ -272,7 +272,7 @@ def create_cross_convo_router(
 
     @router.post("/v1/cross-convo/messages/{message_id}/resolve",
                  dependencies=[Depends(require_token)])
-    async def resolve_uncertain_message(
+    def resolve_uncertain_message(
         message_id: str, body: AcknowledgeRequest, retry: bool = Query(default=False)
     ) -> dict[str, str]:
         """Explicitly discard or requeue an uncertain ping after human review."""
@@ -298,7 +298,7 @@ def create_cross_convo_router(
 
     @router.post("/v1/cross-convo/messages/{message_id}/complete",
                  dependencies=[Depends(require_token)])
-    async def complete_message(
+    def complete_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, str]:
         """Remove a ping after the recipient confirms ChatGPT accepted it."""
@@ -316,13 +316,19 @@ def create_cross_convo_router(
                     status_code=409,
                     detail="Only a reserved ping can be marked delivered.",
                 )
-            # Delivery is the terminal state: once the recipient confirms that
-            # ChatGPT accepted the message, remove the queue record entirely.
-            db.execute(
+            # The conditional DELETE is the completion transition. A stale
+            # recovery/retry may change the status after the read above, so
+            # report success only if this request actually removed a sending row.
+            cursor = db.execute(
                 """DELETE FROM cross_convo_messages
                    WHERE message_id=? AND target_tab_id=? AND status='sending'""",
                 (message_id, body.tab_id),
             )
+            if cursor.rowcount != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ping is no longer in the sending state and was not marked delivered.",
+                )
         return {"message_id": message_id, "status": "delivered", "deleted": True}
 
     return router
