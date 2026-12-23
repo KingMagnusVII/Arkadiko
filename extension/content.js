@@ -669,23 +669,7 @@
   // regenerated assistant turn can otherwise be mistaken for a new ping and
   // inserted into the recipient queue a second time.
   async function getPingRequestId(node, key) {
-    let turnIdentity = "";
-    let current = node;
-    for (let depth = 0; current instanceof Element && depth < 7; depth += 1, current = current.parentElement) {
-      turnIdentity = current.getAttribute("data-turn-key") ||
-        current.getAttribute("data-turn-id") ||
-        current.getAttribute("data-message-id") ||
-        current.getAttribute("data-testid") ||
-        current.id || "";
-      if (turnIdentity) break;
-    }
-    if (!turnIdentity) {
-      let localIds = pingRequestIds.get(node);
-      if (!localIds) { localIds = new Map(); pingRequestIds.set(node, localIds); }
-      if (!localIds.has(key)) localIds.set(key, crypto.randomUUID());
-      return localIds.get(key);
-    }
-
+    const turnIdentity = getPingTurnIdentity(node) || getText(node);
     const stableKey = [location.pathname, turnIdentity, key].join("|");
     // Derive the ID deterministically: two overlapping observers or a page
     // reload must produce the same API idempotency key for the same turn.
@@ -710,10 +694,38 @@
   }
   let pingHistoryReady = false;
 
+  const pingHistoricalSignatures = new Set();
+
+  function getPingTurnIdentity(node) {
+    let current = node;
+    for (let depth = 0; current instanceof Element && depth < 7; depth += 1, current = current.parentElement) {
+      const identity = current.getAttribute("data-turn-key") ||
+        current.getAttribute("data-turn-id") ||
+        current.getAttribute("data-message-id") ||
+        current.getAttribute("data-testid") ||
+        current.id || "";
+      if (identity) return identity;
+    }
+    return "";
+  }
+
+  function getPingSignature(node, key) {
+    // Prefer ChatGPT's stable turn ID. Fall back to the full message text so a
+    // replacement DOM element for the same historical turn remains suppressed.
+    const identity = getPingTurnIdentity(node) || getText(node);
+    return [location.pathname, identity, key].join("|");
+  }
+
   function seedPingHistory() {
     for (const element of document.querySelectorAll(SELECTOR)) {
       const node = normalize(element);
-      if (node && isAssistant(node, element)) pingHistoricalNodes.add(node);
+      if (!node || !isAssistant(node, element)) continue;
+      pingHistoricalNodes.add(node);
+      const pings = extractPings(getText(node));
+      pings.forEach((ping, index) => {
+        const key = JSON.stringify([index, ping.targetName, ping.message]);
+        pingHistoricalSignatures.add(getPingSignature(node, key));
+      });
     }
     pingHistoryReady = true;
   }
@@ -770,7 +782,8 @@
         for (let index = 0; index < pings.length; index += 1) {
           const ping = pings[index];
           const key = JSON.stringify([index, ping.targetName, ping.message]);
-          if (processed.has(key)) continue;
+          const signature = getPingSignature(node, key);
+          if (processed.has(key) || pingHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
           const requestId = await getPingRequestId(node, key);
           const result = await chrome.runtime.sendMessage({
@@ -782,6 +795,7 @@
           if (result?.ok) {
             processed.add(key);
             pingProcessed.set(node, processed);
+            pingHistoricalSignatures.add(signature);
             await reportStatus("Ping queued for " + result.targetName + " (message " + result.message_id + ").", "queued");
           } else {
             await reportStatus("Could not queue ping to " + ping.targetName + ": " +
