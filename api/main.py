@@ -52,10 +52,10 @@ def utc_now() -> str:
 
 def connect_db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    # Multiple tabs poll and update the queue concurrently. Give SQLite a
-    # longer lock wait so transient writer contention does not become HTTP 500.
-    db = sqlite3.connect(DB_PATH, timeout=30)
-    db.execute("PRAGMA busy_timeout = 30000")
+    # Bound lock waits: request handlers must not stall the API event loop
+    # for tens of seconds when another tab temporarily owns SQLite's writer lock.
+    db = sqlite3.connect(DB_PATH, timeout=2)
+    db.execute("PRAGMA busy_timeout = 2000")
     db.row_factory = sqlite3.Row
     return db
 
@@ -71,6 +71,19 @@ def db_connection() -> Iterator[sqlite3.Connection]:
         raise
     finally:
         db.close()
+
+
+def insert_task_record(task_id: str, task: str, profile_id: str, profile_name: str, tab_id: int) -> None:
+    """Persist a task without performing SQLite work on the event loop."""
+    await asyncio.to_thread(
+        insert_task_record, task_id, task, profile_id, profile_name, tab_id
+    )
+
+
+def update_task_record(task_id: str, sql: str, parameters: tuple[Any, ...]) -> None:
+    """Run one task-ledger update in a worker thread."""
+    with db_connection() as db:
+        db.execute(sql, (*parameters, task_id))
 
 
 def ensure_task_schema(db: sqlite3.Connection) -> None:
@@ -141,11 +154,11 @@ def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
 async def run_openclaw(task_id: str, task: str) -> None:
     """Execute one task and persist its result."""
     process: asyncio.subprocess.Process | None = None
-    with db_connection() as db:
-        db.execute(
-            "UPDATE tasks SET status='running', started_at=? WHERE task_id=?",
-            (utc_now(), task_id),
-        )
+    await asyncio.to_thread(
+        update_task_record, task_id,
+        "UPDATE tasks SET status='running', started_at=? WHERE task_id=?",
+        (utc_now(),),
+    )
 
     try:
         # Pass task text as an argument, never through a shell command string.
@@ -170,31 +183,31 @@ async def run_openclaw(task_id: str, task: str) -> None:
         stderr = stderr_bytes.decode("utf-8", errors="replace")
         stdout, agent_error = extract_agent_output(raw_stdout)
         success = process.returncode == 0 and agent_error is None
-        with db_connection() as db:
-            db.execute(
-                """UPDATE tasks
-                   SET status=?, completed_at=?, stdout=?, stderr=?, exit_code=?, error=?
-                   WHERE task_id=?""",
-                (
-                    "completed" if success else "failed", utc_now(), stdout,
-                    stderr, process.returncode, agent_error, task_id,
-                ),
-            )
+        await asyncio.to_thread(
+            update_task_record, task_id,
+            """UPDATE tasks
+               SET status=?, completed_at=?, stdout=?, stderr=?, exit_code=?, error=?
+               WHERE task_id=?""",
+            (
+                "completed" if success else "failed", utc_now(), stdout,
+                stderr, process.returncode, agent_error,
+            ),
+        )
     except asyncio.TimeoutError:
         if process is not None and process.returncode is None:
             process.kill()
             await process.communicate()
-        with db_connection() as db:
-            db.execute(
-                "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
-                (utc_now(), f"OpenClaw did not finish within {TIMEOUT} seconds.", task_id),
-            )
+        await asyncio.to_thread(
+            update_task_record, task_id,
+            "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
+            (utc_now(), f"OpenClaw did not finish within {TIMEOUT} seconds."),
+        )
     except Exception as exc:
-        with db_connection() as db:
-            db.execute(
-                "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
-                (utc_now(), f"{type(exc).__name__}: {exc}", task_id),
-            )
+        await asyncio.to_thread(
+            update_task_record, task_id,
+            "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
+            (utc_now(), f"{type(exc).__name__}: {exc}"),
+        )
 
 
 @app.on_event("startup")
@@ -235,7 +248,7 @@ app.include_router(create_cross_convo_router(db_connection, require_token))
 
 
 @app.get("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
-async def get_task(task_id: str) -> dict[str, Any]:
+def get_task(task_id: str) -> dict[str, Any]:
     """Return the persisted state and output for one task."""
     with db_connection() as db:
         row = db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
@@ -245,7 +258,7 @@ async def get_task(task_id: str) -> dict[str, Any]:
 
 
 @app.delete("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
-async def delete_task(task_id: str) -> dict[str, str]:
+def delete_task(task_id: str) -> dict[str, str]:
     """Delete a task only after execution reaches a terminal state."""
     with db_connection() as db:
         row = db.execute(
