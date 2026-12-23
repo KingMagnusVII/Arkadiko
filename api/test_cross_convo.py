@@ -5,9 +5,14 @@ import threading
 import unittest
 import tempfile
 import os
+from contextlib import contextmanager
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from datetime import datetime, timedelta, timezone
 
-from cross_convo import ensure_cross_convo_schema, utc_now
+from cross_convo import create_cross_convo_router, ensure_cross_convo_schema, utc_now
 
 
 class CrossConvoReservationTests(unittest.TestCase):
@@ -100,7 +105,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
         self.db.execute(
             """UPDATE cross_convo_messages
-               SET status='queued', reserved_at=NULL
+               SET status='uncertain'
                WHERE target_tab_id=2 AND status='reserved'
                  AND reserved_at IS NOT NULL AND reserved_at < ?""",
             (cutoff,),
@@ -114,6 +119,102 @@ class CrossConvoReservationTests(unittest.TestCase):
         }
         self.assertEqual(statuses["ping-1"], "uncertain")
         self.assertEqual(statuses["ping-2"], "sending")
+
+
+    def _client(self, connection_factory=None):
+        @contextmanager
+        def db_connection():
+            connection = sqlite3.connect(self.db_path, timeout=5)
+            connection.row_factory = sqlite3.Row
+            try:
+                yield connection
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
+
+        app = FastAPI()
+        app.include_router(create_cross_convo_router(connection_factory or db_connection, lambda: None))
+        return TestClient(app)
+
+    def test_inbox_endpoint_moves_stale_reservation_to_uncertain(self):
+        old = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+        self.db.execute(
+            """UPDATE cross_convo_messages
+               SET status='reserved', reserved_at=? WHERE message_id='ping-1'""",
+            (old,),
+        )
+        self.db.commit()
+
+        response = self._client().get("/v1/cross-convo/inbox", params={"tab_id": 2})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+        status = self.db.execute(
+            "SELECT status FROM cross_convo_messages WHERE message_id='ping-1'"
+        ).fetchone()["status"]
+        self.assertEqual(status, "uncertain")
+
+    def test_completion_loses_race_to_stale_recovery_and_retry(self):
+        old = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
+        self.db.execute(
+            """UPDATE cross_convo_messages
+               SET status='sending', started_at=? WHERE message_id='ping-1'""",
+            (old,),
+        )
+        self.db.commit()
+
+        class RacingConnection:
+            def __init__(self, connection):
+                self.connection = connection
+                self.raced = False
+
+            def execute(self, sql, parameters=()):
+                result = self.connection.execute(sql, parameters)
+                if (not self.raced and "SELECT target_tab_id, status" in sql
+                        and "WHERE message_id=?" in sql):
+                    self.raced = True
+                    # Simulate stale recovery followed by an explicit retry
+                    # after completion has read the old 'sending' state.
+                    other = sqlite3.connect(self.db_path, timeout=5)
+                    try:
+                        other.execute(
+                            """UPDATE cross_convo_messages SET status='uncertain'
+                               WHERE message_id='ping-1' AND status='sending'"""
+                        )
+                        other.execute(
+                            """UPDATE cross_convo_messages SET status='queued'
+                               WHERE message_id='ping-1' AND status='uncertain'"""
+                        )
+                        other.commit()
+                    finally:
+                        other.close()
+                return result
+
+        @contextmanager
+        def racing_db_connection():
+            connection = sqlite3.connect(self.db_path, timeout=5)
+            connection.row_factory = sqlite3.Row
+            try:
+                yield RacingConnection(connection)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                connection.close()
+
+        response = self._client(racing_db_connection).post(
+            "/v1/cross-convo/messages/ping-1/complete", json={"tab_id": 2}
+        )
+
+        self.assertEqual(response.status_code, 409)
+        status = self.db.execute(
+            "SELECT status FROM cross_convo_messages WHERE message_id='ping-1'"
+        ).fetchone()["status"]
+        self.assertEqual(status, "queued")
 
     def test_schema_migrates_reserved_at_column(self):
         columns = {
