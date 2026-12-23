@@ -303,13 +303,18 @@ def create_cross_convo_router(
     ) -> dict[str, str]:
         """Remove a ping after the recipient confirms ChatGPT accepted it."""
         with db_connection() as db:
-            # Atomically consume the sending row immediately after Send is clicked.
-            # Keep cross_convo_dedup so a replay cannot enqueue this ping again.
+            # Atomically erase both the queue row and its idempotency record.
+            # The source tab's history guard is responsible for suppressing reload replay.
             cursor = db.execute(
                 """DELETE FROM cross_convo_messages
                    WHERE message_id=? AND target_tab_id=? AND status='sending'""",
                 (message_id, body.tab_id),
             )
+            if cursor.rowcount == 1:
+                db.execute(
+                    "DELETE FROM cross_convo_dedup WHERE message_id=?",
+                    (message_id,),
+                )
             if cursor.rowcount != 1:
                 row = db.execute(
                     "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
