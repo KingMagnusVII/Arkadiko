@@ -230,6 +230,27 @@ class CrossConvoReservationTests(unittest.TestCase):
         ).fetchone()["status"]
         self.assertEqual(status, "queued")
 
+    def test_completion_deletes_sending_ping_and_keeps_dedup_history(self):
+        self.db.execute(
+            """INSERT INTO cross_convo_dedup(
+                message_id, source_tab_id, target_tab_id, message, created_at
+            ) VALUES ('ping-1', 1, 2, 'hello', ?)""",
+            (utc_now(),),
+        )
+        self.db.execute(
+            "UPDATE cross_convo_messages SET status='sending' WHERE message_id='ping-1'"
+        )
+        self.db.commit()
+        complete = self._endpoint("/v1/cross-convo/messages/{message_id}/complete")
+        result = complete("ping-1", AcknowledgeRequest(tab_id=2))
+        self.assertEqual(result["status"], "delivered")
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
+        ).fetchone())
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_dedup WHERE message_id='ping-1'"
+        ).fetchone())
+
     def test_schema_migrates_reserved_at_column(self):
         columns = {
             row["name"]
