@@ -26,6 +26,7 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
             message_id TEXT PRIMARY KEY,
             source_tab_id INTEGER NOT NULL,
             target_tab_id INTEGER NOT NULL,
+            source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT',
             target_profile_name TEXT NOT NULL,
             message TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'queued',
@@ -36,6 +37,8 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
     )
     # Existing installations need this additive migration.
     columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_messages)").fetchall()}
+    if "source_profile_name" not in columns:
+        db.execute("ALTER TABLE cross_convo_messages ADD COLUMN source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT'")
     if "started_at" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN started_at TEXT")
     if "reserved_at" not in columns:
@@ -66,6 +69,7 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
 class PingRequest(BaseModel):
     source_tab_id: int = Field(ge=0)
     target_tab_id: int = Field(ge=0)
+    source_profile_name: str = Field(default="ChatGPT", min_length=1, max_length=80)
     target_profile_name: str = Field(min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=12000)
     message_id: str | None = Field(default=None, min_length=1, max_length=80)
@@ -86,8 +90,9 @@ def create_cross_convo_router(
                  dependencies=[Depends(require_token)])
     def send_message(body: PingRequest) -> dict[str, Any]:
         message = body.message.strip()
+        source_profile_name = body.source_profile_name.strip()
         profile_name = body.target_profile_name.strip()
-        if not message or not profile_name:
+        if not message or not source_profile_name or not profile_name:
             raise HTTPException(status_code=422, detail="Target and message cannot be blank.")
         if body.source_tab_id == body.target_tab_id:
             raise HTTPException(status_code=422, detail="A tab cannot ping itself.")
@@ -110,11 +115,11 @@ def create_cross_convo_router(
             if cursor.rowcount == 1:
                 db.execute(
                     """INSERT INTO cross_convo_messages(
-                        message_id, source_tab_id, target_tab_id, target_profile_name,
-                        message, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, 'queued', ?)""",
+                        message_id, source_tab_id, target_tab_id, source_profile_name,
+                        target_profile_name, message, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)""",
                     (message_id, body.source_tab_id, body.target_tab_id,
-                     profile_name, message, created_at),
+                     source_profile_name, profile_name, message, created_at),
                 )
                 status = "queued"
             else:
@@ -193,7 +198,7 @@ def create_cross_convo_router(
                 )
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id,
-                          target_profile_name, message, created_at
+                          source_profile_name, target_profile_name, message, created_at
                    FROM cross_convo_messages
                    WHERE target_tab_id=? AND status='queued'
                    ORDER BY created_at ASC LIMIT ?""",
