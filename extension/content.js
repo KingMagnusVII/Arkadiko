@@ -692,7 +692,9 @@
   // regenerated assistant turn can otherwise be mistaken for a new ping and
   // inserted into the recipient queue a second time.
   async function getPingRequestId(node, key) {
-    const turnIdentity = getPingTurnIdentity(node) || getText(node);
+    // DOM turn IDs can change when ChatGPT rebuilds the page after a reload.
+    // Full assistant text is stable across that replacement and suppresses replay.
+    const turnIdentity = getText(node);
     const stableKey = [location.pathname, turnIdentity, key].join("|");
     // Derive the ID deterministically: two overlapping observers or a page
     // reload must produce the same API idempotency key for the same turn.
@@ -735,8 +737,8 @@
   function getPingSignature(node, key) {
     // Prefer ChatGPT's stable turn ID. Fall back to the full message text so a
     // replacement DOM element for the same historical turn remains suppressed.
-    const identity = getPingTurnIdentity(node) || getText(node);
-    return [location.pathname, identity, key].join("|");
+    // Do not prefer transient DOM IDs: ChatGPT may assign a new one after reload.
+    return [location.pathname, getText(node), key].join("|");
   }
 
   function seedPingHistory() {
