@@ -664,7 +664,6 @@
   const pingTimers = new WeakMap();
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
-  const pingRequestIds = new WeakMap();
   // Keep request IDs across DOM replacement and content-script restarts. A
   // regenerated assistant turn can otherwise be mistaken for a new ping and
   // inserted into the recipient queue a second time.
