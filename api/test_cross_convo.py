@@ -7,12 +7,11 @@ import tempfile
 import os
 from contextlib import contextmanager
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 from datetime import datetime, timedelta, timezone
 
-from cross_convo import create_cross_convo_router, ensure_cross_convo_schema, utc_now
+from cross_convo import AcknowledgeRequest, create_cross_convo_router, ensure_cross_convo_schema, utc_now
 
 
 class CrossConvoReservationTests(unittest.TestCase):
@@ -121,7 +120,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertEqual(statuses["ping-2"], "sending")
 
 
-    def _client(self, connection_factory=None):
+    def _endpoint(self, path, connection_factory=None):
         @contextmanager
         def db_connection():
             connection = sqlite3.connect(self.db_path, timeout=5)
@@ -135,9 +134,8 @@ class CrossConvoReservationTests(unittest.TestCase):
             finally:
                 connection.close()
 
-        app = FastAPI()
-        app.include_router(create_cross_convo_router(connection_factory or db_connection, lambda: None))
-        return TestClient(app)
+        router = create_cross_convo_router(connection_factory or db_connection, lambda: None)
+        return next(route.endpoint for route in router.routes if route.path == path)
 
     def test_inbox_endpoint_moves_stale_reservation_to_uncertain(self):
         old = (datetime.now(timezone.utc) - timedelta(minutes=3)).isoformat()
@@ -148,10 +146,9 @@ class CrossConvoReservationTests(unittest.TestCase):
         )
         self.db.commit()
 
-        response = self._client().get("/v1/cross-convo/inbox", params={"tab_id": 2})
+        response = self._endpoint("/v1/cross-convo/inbox")(tab_id=2, limit=10)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), [])
+        self.assertEqual(response, [])
         status = self.db.execute(
             "SELECT status FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone()["status"]
@@ -221,11 +218,13 @@ class CrossConvoReservationTests(unittest.TestCase):
             finally:
                 connection.close()
 
-        response = self._client(racing_db_connection).post(
-            "/v1/cross-convo/messages/ping-1/complete", json={"tab_id": 2}
+        complete = self._endpoint(
+            "/v1/cross-convo/messages/{message_id}/complete", racing_db_connection
         )
+        with self.assertRaises(HTTPException) as raised:
+            complete("ping-1", AcknowledgeRequest(tab_id=2))
 
-        self.assertEqual(response.status_code, 409)
+        self.assertEqual(raised.exception.status_code, 409)
         status = self.db.execute(
             "SELECT status FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone()["status"]
