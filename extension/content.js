@@ -88,6 +88,8 @@
   const timers = new WeakMap();
   const processingNodes = new WeakSet();
   const processedTasks = new WeakMap();
+  // Wait for restored conversation history before scanning for task tags.
+  let taskHistoryReady = false;
 
   // Mutation records may point at a turn wrapper or a nested message node.
   // Normalize both shapes to the actual assistant message before tracking it.
@@ -220,6 +222,26 @@
   }
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function initializeTaskHistory() {
+    const deadline = Date.now() + 20000;
+    let previousSnapshot = null;
+    let stableChecks = 0;
+    while (Date.now() < deadline && stableChecks < 4) {
+      const composerReady = Boolean(findComposer());
+      const snapshot = Array.from(document.querySelectorAll(SELECTOR))
+        .map(element => getText(normalize(element) || element)).join("\\n");
+      if (composerReady && !generationActive() && snapshot === previousSnapshot) {
+        stableChecks += 1;
+      } else {
+        stableChecks = 0;
+      }
+      previousSnapshot = snapshot;
+      await sleep(350);
+    }
+    seedHistory();
+    taskHistoryReady = true;
+  }
 
   function isVisible(element) {
     if (!(element instanceof HTMLElement) || !element.isConnected) return false;
@@ -439,14 +461,16 @@
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
       send.click();
-      await waitFor(() => {
-        const current = findComposer();
-        return (current && !composerText(current).trim()) || generationActive();
-      }, 12000, "Send was clicked, but ChatGPT did not confirm submission. The ping remains reserved to prevent duplicate delivery; check the conversation.");
+      // Consume the queue row immediately after Send. The separate idempotency
+      // record remains, preventing a reload or replay from enqueueing it again.
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
-      if (!completed?.ok) throw new Error(completed?.error || "Ping was submitted, but delivery could not be finalized.");
+      if (!completed?.ok) throw new Error(completed?.error || "Ping was sent, but its queue record could not be deleted.");
+      await waitFor(() => {
+        const current = findComposer();
+        return (current && !composerText(current).trim()) || generationActive();
+      }, 12000, "Ping was removed from the queue after Send was clicked, but ChatGPT did not confirm submission. Check the conversation before retrying.");
       return { ok: true };
     } finally {
       await chrome.runtime.sendMessage({ type: "openclaw-bridge-end-ping-submit", messageId }).catch(() => {});
@@ -567,7 +591,7 @@
   });
 
   function schedule(node) {
-    if (!enabled || !stateReady || !(node instanceof Element)) return;
+    if (!taskHistoryReady || !enabled || !stateReady || !(node instanceof Element)) return;
     const captureNode = normalize(node);
     if (!captureNode || (!isAssistant(captureNode, captureNode) && !isAssistant(node, node)) ||
         historicalNodes.has(captureNode) || processingNodes.has(captureNode)) return;
@@ -831,6 +855,11 @@
   }, 1500);
 
   // Do not interpret messages restored by a page reload as fresh assistant output.
+  initializeTaskHistory().catch(error => {
+    console.warn("Could not wait for ChatGPT task history hydration; suppressing existing turns.", error);
+    seedHistory();
+    taskHistoryReady = true;
+  });
   initializePingHistory().catch(error => {
     // Fail closed: seed what is present rather than replaying historical pings.
     console.warn("Could not wait for ChatGPT history hydration; suppressing existing turns.", error);
