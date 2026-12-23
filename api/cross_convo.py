@@ -94,7 +94,6 @@ def create_cross_convo_router(
         message_id = body.message_id or str(uuid.uuid4())
         created_at = utc_now()
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             cursor = db.execute(
                 """INSERT OR IGNORE INTO cross_convo_dedup(
                     message_id, source_tab_id, target_tab_id, message, created_at
@@ -133,7 +132,6 @@ def create_cross_convo_router(
     async def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
         """Delete all ping records sent or received by the closing tab."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             cursor = db.execute(
                 """DELETE FROM cross_convo_messages
                    WHERE source_tab_id=? OR target_tab_id=?""",
@@ -156,28 +154,43 @@ def create_cross_convo_router(
     ) -> list[dict[str, Any]]:
         """Return pending messages without removing them from the queue."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             # A stale reservation has an unknown owner/outcome. Do not
             # automatically requeue it: the original sender may still resume.
             # Move it to the explicit-review queue instead.
             stale_cutoff = (
                 datetime.now(timezone.utc) - timedelta(minutes=2)
             ).isoformat()
-            db.execute(
-                """UPDATE cross_convo_messages SET status='uncertain'
+            # Inbox polling is frequent. Avoid taking SQLite's writer lock
+            # unless there is actually a stale reservation or send to update.
+            stale_reserved = db.execute(
+                """SELECT 1 FROM cross_convo_messages
                    WHERE target_tab_id=? AND status='reserved'
-                     AND reserved_at IS NOT NULL AND reserved_at < ?""",
+                     AND reserved_at IS NOT NULL AND reserved_at < ? LIMIT 1""",
                 (tab_id, stale_cutoff),
-            )
+            ).fetchone()
+            if stale_reserved:
+                db.execute(
+                    """UPDATE cross_convo_messages SET status='uncertain'
+                       WHERE target_tab_id=? AND status='reserved'
+                         AND reserved_at IS NOT NULL AND reserved_at < ?""",
+                    (tab_id, stale_cutoff),
+                )
             # A send that remains in progress beyond the safety window has an
             # unknown outcome. Mark it uncertain rather than silently retrying
             # it and risking duplicate delivery.
-            db.execute(
-                """UPDATE cross_convo_messages SET status='uncertain'
-                   WHERE target_tab_id=? AND status='sending' AND started_at IS NOT NULL
-                     AND started_at < ?""",
+            stale_sending = db.execute(
+                """SELECT 1 FROM cross_convo_messages
+                   WHERE target_tab_id=? AND status='sending'
+                     AND started_at IS NOT NULL AND started_at < ? LIMIT 1""",
                 (tab_id, stale_cutoff),
-            )
+            ).fetchone()
+            if stale_sending:
+                db.execute(
+                    """UPDATE cross_convo_messages SET status='uncertain'
+                       WHERE target_tab_id=? AND status='sending'
+                         AND started_at IS NOT NULL AND started_at < ?""",
+                    (tab_id, stale_cutoff),
+                )
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id,
                           target_profile_name, message, created_at
@@ -195,7 +208,6 @@ def create_cross_convo_router(
     ) -> dict[str, str]:
         """Atomically claim a queued ping for exactly one recipient poller."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             row = db.execute(
                 "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
                 (message_id,),
@@ -226,7 +238,6 @@ def create_cross_convo_router(
     ) -> dict[str, str]:
         """Move a claimed ping into the submission window exactly once."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             row = db.execute(
                 "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
                 (message_id,),
@@ -252,7 +263,6 @@ def create_cross_convo_router(
     async def get_uncertain_messages(tab_id: int = Query(ge=0)) -> list[dict[str, Any]]:
         """List pings whose submission outcome could not be confirmed safely."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             rows = db.execute(
                 """SELECT message_id, source_tab_id, target_tab_id, message, started_at
                    FROM cross_convo_messages WHERE target_tab_id=? AND status='uncertain'
@@ -267,7 +277,6 @@ def create_cross_convo_router(
     ) -> dict[str, str]:
         """Explicitly discard or requeue an uncertain ping after human review."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             row = db.execute(
                 "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
                 (message_id,),
@@ -294,7 +303,6 @@ def create_cross_convo_router(
     ) -> dict[str, str]:
         """Remove a ping after the recipient confirms ChatGPT accepted it."""
         with db_connection() as db:
-            ensure_cross_convo_schema(db)
             row = db.execute(
                 "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
                 (message_id,),
