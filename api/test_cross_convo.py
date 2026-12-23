@@ -230,7 +230,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         ).fetchone()["status"]
         self.assertEqual(status, "queued")
 
-    def test_completion_deletes_sending_ping_and_keeps_dedup_history(self):
+    def test_completion_deletes_sending_ping_and_dedup_history(self):
         self.db.execute(
             """INSERT INTO cross_convo_dedup(
                 message_id, source_tab_id, target_tab_id, message, created_at
@@ -247,7 +247,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertIsNone(self.db.execute(
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone())
-        self.assertIsNotNone(self.db.execute(
+        self.assertIsNone(self.db.execute(
             "SELECT 1 FROM cross_convo_dedup WHERE message_id='ping-1'"
         ).fetchone())
 
