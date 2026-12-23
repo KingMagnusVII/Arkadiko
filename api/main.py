@@ -75,9 +75,14 @@ def db_connection() -> Iterator[sqlite3.Connection]:
 
 def insert_task_record(task_id: str, task: str, profile_id: str, profile_name: str, tab_id: int) -> None:
     """Persist a task without performing SQLite work on the event loop."""
-    await asyncio.to_thread(
-        insert_task_record, task_id, task, profile_id, profile_name, tab_id
-    )
+    with db_connection() as db:
+        ensure_task_schema(db)
+        db.execute(
+            """INSERT INTO tasks(
+                task_id, task, status, created_at, profile_id, profile_name, tab_id
+            ) VALUES (?, ?, 'queued', ?, ?, ?, ?)""",
+            (task_id, task, utc_now(), profile_id, profile_name, tab_id),
+        )
 
 
 def update_task_record(task_id: str, sql: str, parameters: tuple[Any, ...]) -> None:
@@ -231,14 +236,9 @@ async def submit_task(body: TaskRequest) -> dict[str, str]:
 
     task_id = str(uuid.uuid4())
     profile_id, profile_name, tab_id = body.profile_metadata()
-    with db_connection() as db:
-        ensure_task_schema(db)
-        db.execute(
-            """INSERT INTO tasks(
-                task_id, task, status, created_at, profile_id, profile_name, tab_id
-            ) VALUES (?, ?, 'queued', ?, ?, ?, ?)""",
-            (task_id, task, utc_now(), profile_id, profile_name, tab_id),
-        )
+    await asyncio.to_thread(
+        insert_task_record, task_id, task, profile_id, profile_name, tab_id
+    )
     asyncio.create_task(run_openclaw(task_id, task))
     return {"task_id": task_id, "status": "queued", "profile_id": profile_id}
 
