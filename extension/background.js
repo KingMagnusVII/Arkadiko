@@ -102,7 +102,18 @@ async function retryPendingQueueCleanups(tabId = null) {
   const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
   const pending = saved.bridgePendingQueueCleanup || {};
   const keys = tabId === null ? Object.keys(pending) : (pending[String(tabId)] ? [String(tabId)] : []);
-  for (const key of keys) await clearTabPingQueue(Number(key));
+  for (const key of keys) {
+    const pendingTabId = Number(key);
+    if (!Number.isInteger(pendingTabId) || pendingTabId < 0) continue;
+
+    // Coordinate retries with Bridge enable/disable transitions. The marker
+    // snapshot above can become stale while waiting for this tab's operation lock.
+    await withTabOperation(pendingTabId, async () => {
+      const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
+      if (!latest.bridgePendingQueueCleanup?.[key]) return;
+      await clearTabPingQueue(pendingTabId);
+    });
+  }
 }
 async function setBridgeState(tabId, enabled) {
   return withTabOperation(tabId, async () => {
