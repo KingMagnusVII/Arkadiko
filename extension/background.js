@@ -377,6 +377,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               message_id: requestId,
               source_tab_id: sourceTabId,
               target_tab_id: targetTabId,
+              source_profile_name: sourceProfile.name,
               target_profile_name: target.name,
               message: pingText
             })
