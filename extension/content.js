@@ -525,7 +525,11 @@
             enabled = false;
             break;
           }
-          await deliverPingToChat(item.message, item.message_id, identity.tabId);
+          const addressedMessage =
+            "To: " + (item.target_profile_name || "Unknown") +
+            "\nFrom: " + (item.source_profile_name || "ChatGPT") +
+            "\n\n" + item.message;
+          await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
           break;
