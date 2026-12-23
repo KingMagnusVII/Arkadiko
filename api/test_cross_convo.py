@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from datetime import datetime, timedelta, timezone
 
-from cross_convo import AcknowledgeRequest, create_cross_convo_router, ensure_cross_convo_schema, utc_now
+from cross_convo import AcknowledgeRequest, PingRequest, create_cross_convo_router, ensure_cross_convo_schema, utc_now
 
 
 class CrossConvoReservationTests(unittest.TestCase):
@@ -257,6 +257,24 @@ class CrossConvoReservationTests(unittest.TestCase):
             for row in self.db.execute("PRAGMA table_info(cross_convo_messages)")
         }
         self.assertIn("reserved_at", columns)
+
+    def test_sender_and_recipient_names_are_returned_in_inbox(self):
+        send = self._endpoint("/v1/cross-convo/messages")
+        send(
+            PingRequest(
+                source_tab_id=1,
+                target_tab_id=3,
+                source_profile_name="Main",
+                target_profile_name="Magnus",
+                message="hello",
+                message_id="ping-with-names",
+            )
+        )
+        inbox = self._endpoint("/v1/cross-convo/inbox")(tab_id=3, limit=10)
+        item = next(row for row in inbox if row["message_id"] == "ping-with-names")
+        self.assertEqual(item["source_profile_name"], "Main")
+        self.assertEqual(item["target_profile_name"], "Magnus")
+        self.assertEqual(item["message"], "hello")
 
 
 if __name__ == "__main__":
