@@ -54,8 +54,8 @@ def connect_db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     # Bound lock waits: request handlers must not stall the API event loop
     # for tens of seconds when another tab temporarily owns SQLite's writer lock.
-    db = sqlite3.connect(DB_PATH, timeout=2)
-    db.execute("PRAGMA busy_timeout = 2000")
+    db = sqlite3.connect(DB_PATH, timeout=30)
+    db.execute("PRAGMA busy_timeout = 30000")
     db.row_factory = sqlite3.Row
     return db
 
