@@ -708,9 +708,41 @@
     }
     return pings;
   }
+  let pingHistoryReady = false;
+
+  function seedPingHistory() {
+    for (const element of document.querySelectorAll(SELECTOR)) {
+      const node = normalize(element);
+      if (node && isAssistant(node, element)) pingHistoricalNodes.add(node);
+    }
+    pingHistoryReady = true;
+  }
+
+  // On a full tab reload, ChatGPT may hydrate old assistant turns after this
+  // content script starts. Wait for the conversation to settle, then mark every
+  // already-rendered turn as historical before allowing outgoing ping scans.
+  async function initializePingHistory() {
+    const deadline = Date.now() + 20000;
+    let previousSnapshot = "";
+    let stableChecks = 0;
+    while (Date.now() < deadline && stableChecks < 4) {
+      const composerReady = Boolean(findComposer());
+      const snapshot = Array.from(document.querySelectorAll(SELECTOR))
+        .map(element => getText(normalize(element) || element)).join("\\n");
+      if (composerReady && !generationActive() && snapshot === previousSnapshot) {
+        stableChecks += 1;
+      } else {
+        stableChecks = 0;
+      }
+      previousSnapshot = snapshot;
+      await sleep(350);
+    }
+    seedPingHistory();
+  }
+
   function schedulePings(element) {
     const node = normalize(element);
-    if (!stateReady || !enabled || !node || !isAssistant(node, element) ||
+    if (!pingHistoryReady || !stateReady || !enabled || !node || !isAssistant(node, element) ||
         pingHistoricalNodes.has(node) || pingProcessing.has(node)) return;
     const prior = pingTimers.get(node);
     if (prior) clearTimeout(prior);
@@ -762,10 +794,6 @@
     }, DEBOUNCE_MS);
     pingTimers.set(node, timer);
   }
-  for (const element of document.querySelectorAll(SELECTOR)) {
-    const node = normalize(element);
-    if (node) pingHistoricalNodes.add(node);
-  }
   const pingObserver = new MutationObserver(records => {
     for (const record of records) {
       const element = record.target instanceof Element ? record.target : record.target?.parentElement;
@@ -788,4 +816,11 @@
     document.querySelectorAll(SELECTOR).forEach(schedulePings);
     pollPingInbox();
   }, 1500);
+
+  // Do not interpret messages restored by a page reload as fresh assistant output.
+  initializePingHistory().catch(error => {
+    // Fail closed: seed what is present rather than replaying historical pings.
+    console.warn("Could not wait for ChatGPT history hydration; suppressing existing turns.", error);
+    seedPingHistory();
+  });
 })();
