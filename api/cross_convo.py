@@ -303,31 +303,25 @@ def create_cross_convo_router(
     ) -> dict[str, str]:
         """Remove a ping after the recipient confirms ChatGPT accepted it."""
         with db_connection() as db:
-            row = db.execute(
-                "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
-                (message_id,),
-            ).fetchone()
-            if row is None:
-                raise HTTPException(status_code=404, detail="Ping was cancelled or removed from the queue.")
-            if row["target_tab_id"] != body.tab_id:
-                raise HTTPException(status_code=403, detail="Only the recipient tab can complete this message.")
-            if row["status"] != "sending":
-                raise HTTPException(
-                    status_code=409,
-                    detail="Only a reserved ping can be marked delivered.",
-                )
-            # The conditional DELETE is the completion transition. A stale
-            # recovery/retry may change the status after the read above, so
-            # report success only if this request actually removed a sending row.
+            # Atomically consume the sending row immediately after Send is clicked.
+            # Keep cross_convo_dedup so a replay cannot enqueue this ping again.
             cursor = db.execute(
                 """DELETE FROM cross_convo_messages
                    WHERE message_id=? AND target_tab_id=? AND status='sending'""",
                 (message_id, body.tab_id),
             )
             if cursor.rowcount != 1:
+                row = db.execute(
+                    "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
+                    (message_id,),
+                ).fetchone()
+                if row is None:
+                    raise HTTPException(status_code=404, detail="Ping was cancelled or already removed from the queue.")
+                if row["target_tab_id"] != body.tab_id:
+                    raise HTTPException(status_code=403, detail="Only the recipient tab can complete this message.")
                 raise HTTPException(
                     status_code=409,
-                    detail="Ping is no longer in the sending state and was not marked delivered.",
+                    detail="Ping is no longer in the sending state and was not deleted.",
                 )
         return {"message_id": message_id, "status": "delivered", "deleted": True}
 
