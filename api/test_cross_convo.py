@@ -203,6 +203,9 @@ class CrossConvoReservationTests(unittest.TestCase):
                         """UPDATE cross_convo_messages SET status='queued'
                            WHERE message_id='ping-1' AND status='uncertain'"""
                     )
+                    # Commit the simulated competing request independently;
+                    # the completion handler's later rollback must not undo it.
+                    self.connection.commit()
                     return CachedCursor(cursor, row)
                 return cursor
         @contextmanager
