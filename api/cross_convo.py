@@ -208,8 +208,8 @@ def create_cross_convo_router(
         # Keep routing-header formatting canonical for every extension client.
         for item in messages:
             item["formatted_message"] = (
-                f"To: {item['target_profile_name']}\\n"
-                f"From: {item['source_profile_name']}\\n\\n"
+                f"To: {item['target_profile_name']}\n"
+                f"From: {item['source_profile_name']}\n\n"
                 f"{item['message']}"
             )
         return messages
