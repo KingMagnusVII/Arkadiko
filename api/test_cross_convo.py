@@ -275,7 +275,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertEqual(item["source_profile_name"], "Main")
         self.assertEqual(item["target_profile_name"], "Magnus")
         self.assertEqual(item["message"], "hello")
-        self.assertEqual(item["formatted_message"], "To: Magnus\\nFrom: Main\\n\\nhello")
+        self.assertEqual(item["formatted_message"], "To: Magnus\nFrom: Main\n\nhello")
 
 
 if __name__ == "__main__":
