@@ -204,7 +204,15 @@ def create_cross_convo_router(
                    ORDER BY created_at ASC LIMIT ?""",
                 (tab_id, limit),
             ).fetchall()
-        return [dict(row) for row in rows]
+        messages = [dict(row) for row in rows]
+        # Keep routing-header formatting canonical for every extension client.
+        for item in messages:
+            item["formatted_message"] = (
+                f"To: {item['target_profile_name']}\\n"
+                f"From: {item['source_profile_name']}\\n\\n"
+                f"{item['message']}"
+            )
+        return messages
 
     @router.post("/v1/cross-convo/messages/{message_id}/ack",
                  dependencies=[Depends(require_token)])
