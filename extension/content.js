@@ -461,8 +461,8 @@
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
       send.click();
-      // Consume the queue row immediately after Send. The separate idempotency
-      // record remains, preventing a reload or replay from enqueueing it again.
+      // Consume the queue row and its idempotency record immediately after Send.
+      // The sender's history guard suppresses a replay after the tab reloads.
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
