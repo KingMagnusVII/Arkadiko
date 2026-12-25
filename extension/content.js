@@ -477,6 +477,17 @@
     }
   }
 
+  // Read the editable project context afresh for every incoming ping.
+  async function loadPingContext() {
+    try {
+      const response = await fetch(chrome.runtime.getURL("PING_CONTEXT.md"));
+      return response.ok ? (await response.text()).trim() : "";
+    } catch (error) {
+      console.warn("Could not load PING_CONTEXT.md; continuing without supplemental context.", error);
+      return "";
+    }
+  }
+
   // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
   // an unfinished draft leave messages queued for a later poll.
   let pingInboxPollInProgress = false;
@@ -525,10 +536,18 @@
             enabled = false;
             break;
           }
-          const addressedMessage =
+          const formattedMessage = item.formatted_message || (
             "To: " + (item.target_profile_name || "Unknown") +
             "\nFrom: " + (item.source_profile_name || "ChatGPT") +
-            "\n\n" + item.message;
+            "\n\n" + item.message
+          );
+          const pingContext = await loadPingContext();
+          const headerEnd = formattedMessage.indexOf("\n\n");
+          const addressedMessage = pingContext && headerEnd >= 0
+            ? formattedMessage.slice(0, headerEnd) +
+              "\n\n[Supplemental context for this ping]\n" + pingContext +
+              "\n\n" + formattedMessage.slice(headerEnd + 2)
+            : formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
