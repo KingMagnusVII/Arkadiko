@@ -477,13 +477,13 @@
     }
   }
 
-  // Read the editable project context afresh for every incoming ping.
-  async function loadPingContext() {
+  // Read the shared editable context afresh for every task and incoming ping.
+  async function loadBridgeContext() {
     try {
-      const response = await fetch(chrome.runtime.getURL("PING_CONTEXT.md"));
+      const response = await fetch(chrome.runtime.getURL("BRIDGE_CONTEXT.md"));
       return response.ok ? (await response.text()).trim() : "";
     } catch (error) {
-      console.warn("Could not load PING_CONTEXT.md; continuing without supplemental context.", error);
+      console.warn("Could not load BRIDGE_CONTEXT.md; continuing without supplemental context.", error);
       return "";
     }
   }
@@ -541,12 +541,10 @@
             "\nFrom: " + (item.source_profile_name || "ChatGPT") +
             "\n\n" + item.message
           );
-          const pingContext = await loadPingContext();
-          const headerEnd = formattedMessage.indexOf("\n\n");
-          const addressedMessage = pingContext && headerEnd >= 0
-            ? formattedMessage.slice(0, headerEnd) +
-              "\n\n[Supplemental context for this ping]\n" + pingContext +
-              "\n\n" + formattedMessage.slice(headerEnd + 2)
+          const bridgeContext = await loadBridgeContext();
+          // Keep shared context ahead of the routing headers and ping body.
+          const addressedMessage = bridgeContext
+            ? "[Supplemental Bridge context]\n" + bridgeContext + "\n\n" + formattedMessage
             : formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
@@ -663,8 +661,13 @@
             bridgeLastStatus: { message: "Detected <OpenClaw> task tag. Sending to local OpenClaw.", kind: "queued" }
           });
           try {
+            // Shared context is prepended to both task handoffs and incoming pings.
+            const bridgeContext = await loadBridgeContext();
+            const taskWithContext = bridgeContext
+              ? "[Supplemental Bridge context]\n" + bridgeContext + "\n\n" + task
+              : task;
             const response = await chrome.runtime.sendMessage({
-              type: "openclaw-bridge-submit-task", task
+              type: "openclaw-bridge-submit-task", task: taskWithContext
             });
             if (!response?.ok) throw new Error(response?.error || "Task submission failed.");
             processed.add(taskKey);
