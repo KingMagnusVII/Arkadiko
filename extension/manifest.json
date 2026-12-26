@@ -28,7 +28,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["PING_CONTEXT.md"],
+      "resources": ["BRIDGE_CONTEXT.md"],
       "matches": ["https://chatgpt.com/*"]
     }
   ],
