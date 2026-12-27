@@ -113,6 +113,8 @@ class ContextInjectionTests(unittest.TestCase):
         self.assertEqual(result, {
             "profile_name": "Magnus",
             "context": "Follow the Magnus context.",
+            "found": True,
+            "context_length": len("Follow the Magnus context."),
         })
 
     def test_missing_context_file_returns_empty_context(self):
@@ -120,7 +122,25 @@ class ContextInjectionTests(unittest.TestCase):
             with patch("main.CONTEXT_DIR", Path(directory)):
                 result = get_profile_context("Orchestrator")
 
-        self.assertEqual(result, {"profile_name": "Orchestrator", "context": ""})
+        self.assertEqual(result, {
+            "profile_name": "Orchestrator",
+            "context": "",
+            "found": False,
+            "context_length": 0,
+        })
+
+    def test_existing_empty_file_is_reported_as_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "Magnus.txt").write_text("  \n", encoding="utf-8")
+            with patch("main.CONTEXT_DIR", Path(directory)):
+                result = get_profile_context("Magnus")
+
+        self.assertEqual(result, {
+            "profile_name": "Magnus",
+            "context": "",
+            "found": True,
+            "context_length": 0,
+        })
 
     def test_rejects_path_traversal_and_path_separators(self):
         with tempfile.TemporaryDirectory() as directory:
