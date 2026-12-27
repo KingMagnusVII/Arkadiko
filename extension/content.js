@@ -477,10 +477,11 @@
     }
   }
 
-  // Resolve a recipient-specific file only after the inbox tells us the target
-  // profile. For example, a tab named "Research" uses extension/Research.txt.
-  // Keep the profile name as the filename (URL-encoded), but reject path
-  // separators and dot segments so a profile name cannot escape this folder.
+  // Resolve the recipient-specific file only after the inbox identifies the
+  // target profile. For example, "Ordis" maps to
+  // extension/context_injection/Ordis.txt.
+  // URL-encode the profile name and reject path separators/dot segments so a
+  // profile name cannot escape the context_injection folder.
   async function loadTargetBridgeContext(targetProfileName) {
     const target = String(targetProfileName || "").trim();
     if (!target || target === "." || target === ".." ||
@@ -769,9 +770,8 @@
   }
 
   function getPingSignature(node, key) {
-    // Prefer ChatGPT's stable turn ID. Fall back to the full message text so a
-    // replacement DOM element for the same historical turn remains suppressed.
-    // Do not prefer transient DOM IDs: ChatGPT may assign a new one after reload.
+    // Use the conversation path and full assistant text rather than a DOM ID:
+    // ChatGPT can rebuild the DOM and assign different element IDs after reload.
     return [location.pathname, getText(node), key].join("|");
   }
 
