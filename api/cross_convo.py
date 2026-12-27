@@ -302,13 +302,32 @@ def create_cross_convo_router(
                 raise HTTPException(status_code=403, detail="Only the recipient tab can resolve this ping.")
             if row["status"] != "uncertain":
                 raise HTTPException(status_code=409, detail="Only an uncertain ping can be resolved.")
+            # Resolve with a conditional write as well as the read above.
+            # Two popup actions can race; only one may change an uncertain ping.
             if retry:
-                db.execute(
+                cursor = db.execute(
                     """UPDATE cross_convo_messages SET status='queued', started_at=NULL
-                       WHERE message_id=? AND status='uncertain'""", (message_id,),
+                       WHERE message_id=? AND target_tab_id=? AND status='uncertain'""",
+                    (message_id, body.tab_id),
                 )
             else:
-                db.execute("DELETE FROM cross_convo_messages WHERE message_id=?", (message_id,))
+                cursor = db.execute(
+                    """DELETE FROM cross_convo_messages
+                       WHERE message_id=? AND target_tab_id=? AND status='uncertain'""",
+                    (message_id, body.tab_id),
+                )
+            if cursor.rowcount != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="This uncertain ping was already resolved by another request.",
+                )
+            if not retry:
+                # Discarding consumes the idempotency key too; a deliberate new
+                # ping must not be blocked by a record for a discarded message.
+                db.execute(
+                    "DELETE FROM cross_convo_dedup WHERE message_id=?",
+                    (message_id,),
+                )
         return {"message_id": message_id, "status": "queued" if retry else "discarded"}
 
     @router.post("/v1/cross-convo/messages/{message_id}/complete",
