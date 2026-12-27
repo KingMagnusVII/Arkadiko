@@ -483,21 +483,30 @@
     const target = String(targetProfileName || "").trim();
     if (!target || target === "." || target === ".." ||
         target.includes("/") || target.includes(String.fromCharCode(92)) ||
-        target.includes(String.fromCharCode(0))) return "";
-
-    try {
-      const result = await chrome.runtime.sendMessage({
-        type: "openclaw-bridge-get-recipient-context",
-        tabId,
-        profileName: target
-      });
-      if (!result?.ok) throw new Error(result?.error || "Context lookup failed.");
-      return typeof result.context === "string" ? result.context.trim() : "";
-    } catch (error) {
-      // Context is optional: a lookup failure must never block ping delivery.
-      console.warn("Could not load the context file for recipient profile " + target + ".", error);
-      return "";
+        target.includes(String.fromCharCode(0))) {
+      throw new Error("The incoming ping has no valid recipient profile name; context cannot be selected.");
     }
+
+    // Do not silently deliver without context: that made API/configuration
+    // failures indistinguishable from a successful context injection.
+    const result = await chrome.runtime.sendMessage({
+      type: "openclaw-bridge-get-recipient-context",
+      tabId,
+      profileName: target
+    });
+    if (!result?.ok) {
+      throw new Error("Could not load context for " + target + ": " +
+        (result?.error || "The Bridge API did not return a successful lookup."));
+    }
+    if (result.found !== true) {
+      throw new Error("Context file " + target + ".txt was not found in the API's context_injection folder. " +
+        "Check that the API is running from the intended Arkadiko checkout.");
+    }
+    const context = typeof result.context === "string" ? result.context.trim() : "";
+    if (!context) {
+      throw new Error("Context file " + target + ".txt exists but is empty. Add text and save it before retrying.");
+    }
+    return context;
   }
 
   // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
@@ -557,9 +566,8 @@
           // Its instructions are inserted before the API-generated To/From headers.
           const targetProfileName = item.target_profile_name || "Unknown";
           const targetContext = await loadTargetBridgeContext(targetProfileName, identity.tabId);
-          const addressedMessage = targetContext
-            ? "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage
-            : formattedMessage;
+          const addressedMessage =
+            "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
