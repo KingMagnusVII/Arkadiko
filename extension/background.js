@@ -138,19 +138,34 @@ async function setBridgeState(tabId, enabled) {
 
 async function getTabProfile(tabId) {
   const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
-  let profile = tabProfiles[String(tabId)];
-  if (!profile?.id) {
-    profile = {
-      id: crypto.randomUUID(),
-      name: "ChatGPT",
-      tabId,
-      createdAt: new Date().toISOString()
-    };
+  const tabKey = String(tabId);
+  let profile = tabProfiles[tabKey];
+
+  // Resolve legacy records by their saved tabId if an older extension version
+  // stored the profile under a different key. Never silently invent "ChatGPT":
+  // doing so would overwrite the sender's actual identity in the From header.
+  if (!profile?.id || Number(profile.tabId) !== tabId) {
+    const matches = Object.values(tabProfiles).filter(item =>
+      item?.id && Number(item.tabId) === tabId
+    );
+    if (matches.length !== 1) {
+      throw new Error(
+        matches.length > 1
+          ? "Multiple Bridge profiles are registered for this sender tab. Re-save its profile name in the extension."
+          : "No saved Bridge profile was found for the sending tab. Open the extension popup, save this tab's profile name, and try again."
+      );
+    }
+    profile = matches[0];
     await chrome.storage.local.set({
-      tabProfiles: { ...tabProfiles, [String(tabId)]: profile }
+      tabProfiles: { ...tabProfiles, [tabKey]: { ...profile, tabId } }
     });
   }
-  return profile;
+
+  const name = String(profile.name || "").trim();
+  if (!name) {
+    throw new Error("The sending tab's Bridge profile name is blank. Save a profile name in the extension before sending a ping.");
+  }
+  return { ...profile, name, tabId };
 }
 
 async function runTask(taskId, task, tabId, profile) {
