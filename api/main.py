@@ -261,8 +261,8 @@ def get_profile_context(profile_name: str) -> dict[str, str]:
     """Return one recipient's optional context file from the repository root."""
     name = profile_name.strip()
     if (
-        not name or name in {".", ".."} or "/" in name or "\\\\" in name
-        or "\\x00" in name or len(name) > 80
+        not name or name in {".", ".."} or "/" in name or chr(92) in name
+        or chr(0) in name or len(name) > 80
     ):
         raise HTTPException(status_code=400, detail="Invalid profile name.")
 
