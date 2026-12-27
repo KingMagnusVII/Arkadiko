@@ -69,7 +69,9 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
 class PingRequest(BaseModel):
     source_tab_id: int = Field(ge=0)
     target_tab_id: int = Field(ge=0)
-    source_profile_name: str = Field(default="ChatGPT", min_length=1, max_length=80)
+    # Require the sender identity so missing extension profile data cannot
+    # silently turn every outgoing ping into "From: ChatGPT".
+    source_profile_name: str = Field(min_length=1, max_length=80)
     target_profile_name: str = Field(min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=12000)
     message_id: str | None = Field(default=None, min_length=1, max_length=80)
