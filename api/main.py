@@ -273,14 +273,21 @@ def get_profile_context(profile_name: str) -> dict[str, str]:
     if context_path.parent != context_root:
         raise HTTPException(status_code=400, detail="Invalid context file path.")
     if not context_path.is_file():
-        return {"profile_name": name, "context": ""}
+        return {"profile_name": name, "context": "", "found": False, "context_length": 0}
     try:
-        if context_path.stat().st_size > MAX_CONTEXT_BYTES:
+        size = context_path.stat().st_size
+        if size > MAX_CONTEXT_BYTES:
             raise HTTPException(status_code=413, detail="Context file exceeds 64 KiB.")
         context = context_path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=422, detail="Context file must be UTF-8 text.") from exc
-    return {"profile_name": name, "context": "" if not context.strip() else context}
+    normalized_context = context if context.strip() else ""
+    return {
+        "profile_name": name,
+        "context": normalized_context,
+        "found": True,
+        "context_length": len(normalized_context),
+    }
 
 
 @app.post("/v1/tasks", dependencies=[Depends(require_token)], status_code=202)
