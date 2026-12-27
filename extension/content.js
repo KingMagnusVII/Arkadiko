@@ -495,7 +495,8 @@
   // separators and dot segments so a profile name cannot escape this folder.
   async function loadTargetBridgeContext(targetProfileName) {
     const target = String(targetProfileName || "").trim();
-    if (!target || target === "." || target === ".." || /[\\/\\\\\\0]/.test(target)) return "";
+    if (!target || target === "." || target === ".." ||
+        target.includes("/") || target.includes("\\\\") || target.includes("\\0")) return "";
 
     try {
       const filename = encodeURIComponent(target) + ".txt";
