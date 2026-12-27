@@ -53,7 +53,7 @@ def create_profile_router(
     router = APIRouter()
 
     @router.get("/v1/tasks", dependencies=[Depends(require_token)])
-    async def list_tasks(
+    def list_tasks(
         profile_id: str | None = Query(default=None, max_length=64),
         limit: int = Query(default=100, ge=1, le=500),
     ) -> list[dict[str, Any]]:
@@ -76,7 +76,7 @@ def create_profile_router(
         "/v1/profiles/{profile_id}/tasks",
         dependencies=[Depends(require_token)],
     )
-    async def list_profile_tasks(
+    def list_profile_tasks(
         profile_id: str,
         limit: int = Query(default=100, ge=1, le=500),
     ) -> list[dict[str, Any]]:
