@@ -38,6 +38,12 @@ WORKSPACE = Path(os.getenv("OPENCLAW_WORKSPACE", r"C:\Magnus\Code\DSA")).expandu
 TIMEOUT = max(10, int(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "300")))
 DB_PATH = Path(os.getenv("BRIDGE_DB_PATH", str(BASE_DIR / "bridge.sqlite3"))).resolve()
 
+# Context files live beside api/ at the repository root, not inside the
+# browser extension package. The authenticated endpoint exposes only the
+# requested profile's plain-text file from this fixed directory.
+CONTEXT_DIR = BASE_DIR.parent / "context_injection"
+MAX_CONTEXT_BYTES = 64 * 1024
+
 # Keep strong references to in-flight executions until they finish. The event
 # loop only keeps weak references to tasks created with asyncio.create_task().
 BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
@@ -248,6 +254,33 @@ async def startup() -> None:
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "openclaw-chatgpt-bridge-api"}
+
+
+@app.get("/v1/context/{profile_name}", dependencies=[Depends(require_token)])
+def get_profile_context(profile_name: str) -> dict[str, str]:
+    """Return one recipient's optional context file from the repository root."""
+    name = profile_name.strip()
+    if (
+        not name or name in {".", ".."} or "/" in name or "\\\\" in name
+        or "\\x00" in name or len(name) > 80
+    ):
+        raise HTTPException(status_code=400, detail="Invalid profile name.")
+
+    context_root = CONTEXT_DIR.resolve()
+    context_path = (context_root / f"{name}.txt").resolve()
+    # Resolve before reading so a crafted name or symlink cannot escape the
+    # dedicated context folder. Missing files simply mean no extra context.
+    if context_path.parent != context_root:
+        raise HTTPException(status_code=400, detail="Invalid context file path.")
+    if not context_path.is_file():
+        return {"profile_name": name, "context": ""}
+    try:
+        if context_path.stat().st_size > MAX_CONTEXT_BYTES:
+            raise HTTPException(status_code=413, detail="Context file exceeds 64 KiB.")
+        context = context_path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="Context file must be UTF-8 text.") from exc
+    return {"profile_name": name, "context": "" if not context.strip() else context}
 
 
 @app.post("/v1/tasks", dependencies=[Depends(require_token)], status_code=202)
