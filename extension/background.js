@@ -267,6 +267,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === "openclaw-bridge-get-ping-inbox" ||
       message?.type === "openclaw-bridge-get-uncertain-pings" ||
+      message?.type === "openclaw-bridge-get-recipient-context" ||
       message?.type === "openclaw-bridge-ack-ping" ||
       message?.type === "openclaw-bridge-start-ping" ||
       message?.type === "openclaw-bridge-complete-ping") {
@@ -278,6 +279,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         if (!(await isBridgeEnabledForTab(tabId))) {
           throw new Error("Open the Bridge in this tab before using cross-chat pings.");
+        }
+        if (message.type === "openclaw-bridge-get-recipient-context") {
+          const profileName = String(message.profileName || "").trim();
+          if (!profileName) throw new Error("A recipient profile name is required for context lookup.");
+          const result = await apiRequest("/v1/context/" + encodeURIComponent(profileName));
+          sendResponse({ ok: true, context: result.context || "" });
+          return;
         }
         if (message.type === "openclaw-bridge-get-ping-inbox" || message.type === "openclaw-bridge-get-uncertain-pings") {
           const route = message.type === "openclaw-bridge-get-ping-inbox" ? "inbox" : "uncertain";
