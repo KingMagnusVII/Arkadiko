@@ -28,7 +28,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["BRIDGE_CONTEXT.md", "contexts/*.txt"],
+      "resources": ["context_injection/*.txt"],
       "matches": ["https://chatgpt.com/*"]
     }
   ],
