@@ -37,6 +37,18 @@ WORKSPACE = Path(os.getenv("OPENCLAW_WORKSPACE", r"C:\Magnus\Code\DSA")).expandu
 TIMEOUT = max(10, int(os.getenv("OPENCLAW_TIMEOUT_SECONDS", "300")))
 DB_PATH = Path(os.getenv("BRIDGE_DB_PATH", str(BASE_DIR / "bridge.sqlite3"))).resolve()
 
+# Keep strong references to in-flight executions until they finish. The event
+# loop only keeps weak references to tasks created with asyncio.create_task().
+BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
+
+
+def start_background_task(coroutine: Any) -> asyncio.Task[None]:
+    task = asyncio.create_task(coroutine)
+    BACKGROUND_TASKS.add(task)
+    task.add_done_callback(BACKGROUND_TASKS.discard)
+    return task
+
+
 app = FastAPI(title="OpenClaw ChatGPT Bridge API", version="0.4.0")
 
 
@@ -159,13 +171,12 @@ def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
 async def run_openclaw(task_id: str, task: str) -> None:
     """Execute one task and persist its result."""
     process: asyncio.subprocess.Process | None = None
-    await asyncio.to_thread(
-        update_task_record, task_id,
-        "UPDATE tasks SET status='running', started_at=? WHERE task_id=?",
-        (utc_now(),),
-    )
-
     try:
+        await asyncio.to_thread(
+            update_task_record, task_id,
+            "UPDATE tasks SET status='running', started_at=? WHERE task_id=?",
+            (utc_now(),),
+        )
         # Pass task text as an argument, never through a shell command string.
         command = [OPENCLAW_COMMAND]
         if OPENCLAW_ENTRYPOINT:
@@ -239,7 +250,7 @@ async def submit_task(body: TaskRequest) -> dict[str, str]:
     await asyncio.to_thread(
         insert_task_record, task_id, task, profile_id, profile_name, tab_id
     )
-    asyncio.create_task(run_openclaw(task_id, task))
+    start_background_task(run_openclaw(task_id, task))
     return {"task_id": task_id, "status": "queued", "profile_id": profile_id}
 
 
