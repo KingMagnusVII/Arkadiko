@@ -477,18 +477,6 @@
     }
   }
 
-  // Read the shared editable context afresh for every task and incoming ping.
-  // This file is optional: an empty or missing file simply adds no context.
-  async function loadBridgeContext() {
-    try {
-      const response = await fetch(chrome.runtime.getURL("BRIDGE_CONTEXT.md"));
-      return response.ok ? (await response.text()).trim() : "";
-    } catch (error) {
-      console.warn("Could not load BRIDGE_CONTEXT.md; continuing without supplemental context.", error);
-      return "";
-    }
-  }
-
   // Resolve a recipient-specific file only after the inbox tells us the target
   // profile. For example, a tab named "Research" uses extension/Research.txt.
   // Keep the profile name as the filename (URL-encoded), but reject path
@@ -500,9 +488,9 @@
         target.includes(String.fromCharCode(0))) return "";
 
     try {
-      const filename = "contexts/" + encodeURIComponent(target) + ".txt";
+      const filename = "context_injection/" + encodeURIComponent(target) + ".txt";
       const response = await fetch(chrome.runtime.getURL(filename));
-      // A missing per-target file is normal; continue with shared context only.
+      // A missing recipient-specific file is normal; deliver without extra context.
       return response.ok ? (await response.text()).trim() : "";
     } catch (error) {
       console.warn("Could not load the context file for recipient profile " + target + ".", error);
@@ -563,22 +551,12 @@
             "\nFrom: " + (item.source_profile_name || "ChatGPT") +
             "\n\n" + item.message
           );
-          // Resolve the recipient first, then look for its optional [target].txt
-          // file. Both shared and recipient-specific context stay before To/From.
+          // Identify the addressed profile before reading its optional context file.
+          // Its instructions are inserted before the API-generated To/From headers.
           const targetProfileName = item.target_profile_name || "Unknown";
-          const [sharedContext, targetContext] = await Promise.all([
-            loadBridgeContext(),
-            loadTargetBridgeContext(targetProfileName)
-          ]);
-          const contextSections = [];
-          if (sharedContext) {
-            contextSections.push("[Shared Bridge context]\n" + sharedContext);
-          }
-          if (targetContext) {
-            contextSections.push("[Context for " + targetProfileName + "]\n" + targetContext);
-          }
-          const addressedMessage = contextSections.length
-            ? contextSections.join("\n\n") + "\n\n" + formattedMessage
+          const targetContext = await loadTargetBridgeContext(targetProfileName);
+          const addressedMessage = targetContext
+            ? "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage
             : formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
@@ -695,13 +673,9 @@
             bridgeLastStatus: { message: "Detected <OpenClaw> task tag. Sending to local OpenClaw.", kind: "queued" }
           });
           try {
-            // Shared context is prepended to both task handoffs and incoming pings.
-            const bridgeContext = await loadBridgeContext();
-            const taskWithContext = bridgeContext
-              ? "[Supplemental Bridge context]\n" + bridgeContext + "\n\n" + task
-              : task;
+            // Context files apply only to addressed pings; task handoffs stay unchanged.
             const response = await chrome.runtime.sendMessage({
-              type: "openclaw-bridge-submit-task", task: taskWithContext
+              type: "openclaw-bridge-submit-task", task
             });
             if (!response?.ok) throw new Error(response?.error || "Task submission failed.");
             processed.add(taskKey);
