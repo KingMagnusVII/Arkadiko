@@ -757,19 +757,6 @@
 
   const pingHistoricalSignatures = new Set();
 
-  function getPingTurnIdentity(node) {
-    let current = node;
-    for (let depth = 0; current instanceof Element && depth < 7; depth += 1, current = current.parentElement) {
-      const identity = current.getAttribute("data-turn-key") ||
-        current.getAttribute("data-turn-id") ||
-        current.getAttribute("data-message-id") ||
-        current.getAttribute("data-testid") ||
-        current.id || "";
-      if (identity) return identity;
-    }
-    return "";
-  }
-
   function getPingSignature(node, key) {
     // Use the conversation path and full assistant text rather than a DOM ID:
     // ChatGPT can rebuild the DOM and assign different element IDs after reload.
