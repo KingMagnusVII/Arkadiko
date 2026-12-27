@@ -51,7 +51,8 @@ The browser extension popup is the control panel for the local execution bridge.
 │   ├── popup.html
 │   └── popup.js
 ├── images/
-│   └── Extension_Pop-up.png
+│   ├── Extension_Pop-up.png
+│   └── logo.png
 ├── compose.yaml
 ├── .env.example
 └── README.md
@@ -188,7 +189,7 @@ Cross-chat pings obey the OpenClaw Bridge Open/Close switch independently for ea
 
 ## API
 
-All task endpoints except health require:
+All protected API endpoints except `GET /health` require:
 
 ```http
 Authorization: Bearer <BRIDGE_API_TOKEN>
@@ -221,7 +222,7 @@ A task result includes `status`, `stdout`, `stderr`, `exit_code`, timestamps, an
 - [x] Local n8n Compose deployment definition
 - [x] Authenticated FastAPI task API with SQLite task tracking
 - [x] Manual extension popup for task submission
-- [x] Use the supported Gateway-backed `openclaw agent --message-file --json` invocation and parse its final reply
+- [x] Invoke the Gateway-backed `openclaw agent --message ... --json` command and parse its final reply
 - [x] Forward only the submitted task text to OpenClaw without adding repository-generated instructions
 - [x] Add result polling and a copy/return-to-ChatGPT action in the extension
 - [ ] Add an importable n8n workflow and wire n8n into the task lifecycle
