@@ -245,6 +245,19 @@ class CrossConvoReservationTests(unittest.TestCase):
         complete = self._endpoint("/v1/cross-convo/messages/{message_id}/complete")
         result = complete("ping-1", AcknowledgeRequest(tab_id=2))
         self.assertEqual(result["status"], "delivered")
+        self.assertIs(result["deleted"], True)
+
+        # Direct endpoint calls bypass FastAPI response validation. Validate
+        # against the generated response field to catch annotation mismatches.
+        route = next(
+            route for route in create_cross_convo_router(
+                lambda: None, lambda: None
+            ).routes
+            if route.path == "/v1/cross-convo/messages/{message_id}/complete"
+        )
+        validated, errors = route.response_field.validate(result, {}, loc=("response",))
+        self.assertFalse(errors)
+        self.assertEqual(validated, result)
         self.assertIsNone(self.db.execute(
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone())
