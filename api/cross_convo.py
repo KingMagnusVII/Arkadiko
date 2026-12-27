@@ -95,7 +95,7 @@ def create_cross_convo_router(
         source_profile_name = body.source_profile_name.strip()
         profile_name = body.target_profile_name.strip()
         if not message or not source_profile_name or not profile_name:
-            raise HTTPException(status_code=422, detail="Target and message cannot be blank.")
+            raise HTTPException(status_code=422, detail="Sender, target, and message cannot be blank.")
         if body.source_tab_id == body.target_tab_id:
             raise HTTPException(status_code=422, detail="A tab cannot ping itself.")
         message_id = body.message_id or str(uuid.uuid4())
