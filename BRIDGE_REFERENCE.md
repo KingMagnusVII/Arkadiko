@@ -18,18 +18,27 @@ ChatGPT assistant turn
   -> report saved in bridgeProfileResults[profile_id]
   -> chrome.tabs.sendMessage(originatingTabId, report)
   -> content.js inserts and submits report in that tab's ChatGPT conversation
+
+Cross-chat ping path:
+  -> content.js detects $ping Target$Message$/ping$ in a new assistant turn
+  -> background.js resolves the unique recipient profile and checks both Bridge states
+  -> POST /v1/cross-convo/messages stores the ping and its idempotency key
+  -> recipient content.js polls its inbox through background.js
+  -> GET /v1/context/{profile_name} loads optional root-level recipient context
+  -> recipient content.js inserts context, To/From headers, and message
+  -> ack -> start -> Send -> complete consumes the queue and dedup records
 ```
 
 The Bridge profile is a **per-browser-tab task and output namespace**. It is separate from the OpenClaw CLI profile selected by `OPENCLAW_PROFILE`. Multiple ChatGPT tabs can therefore have separate Bridge histories while still using the same configured OpenClaw agent profile and workspace.
 
-The extension is an explicitly armed relay, not a native ChatGPT tool. It watches new assistant turns for complete tags only while armed. The context-window-full watcher clicks the New chat button in ChatGPT's specific warning panel while the Bridge is armed.
+The extension is an explicitly armed relay, not a native ChatGPT tool. It watches new assistant turns for complete task and ping tags only while armed. Incoming pings are read from the recipient tab's inbox; the extension resolves the target profile name and requests the matching root-level `context_injection/{profile_name}.txt` file through the authenticated local API before inserting the routing headers and message. The context-window-full watcher clicks the New chat button in ChatGPT's specific warning panel while the Bridge is armed.
 
 The configured working directory is not an OS-level sandbox. The bridge forwards task text unchanged and does not add repository-generated task instructions. OpenClaw's actual Windows permissions remain the security boundary.
 
 ## 2. Tab profile behavior
 
 - Each ChatGPT tab gets a profile record stored in Chrome extension local storage under `tabProfiles[String(tabId)]`.
-- A profile contains `id` (UUID), `name`, `tabId`, and `createdAt`. The popup creates a default name such as `Tab 123` the first time it sees a tab.
+- A profile contains `id` (UUID), `name`, `tabId`, and `createdAt`. The popup creates a default name of `ChatGPT` the first time it sees a tab. Legacy generated names in the form `Tab 123` are normalized to `ChatGPT`.
 - The extension popup lists all tab profiles known to this Chrome extension profile. The user can switch the viewed profile, inspect that profile's queued task or latest report, copy/delete its latest finished report, and edit its display name.
 - Switching the viewed profile does not change which browser tab is armed: Open/Close Bridge always targets the currently active ChatGPT tab. The selected profile's name is saved against its own original tab ID.
 - Task submission reads the latest profile mapping for the sender's tab ID. It does not rely on whichever tab happens to be active when the task finishes.
@@ -60,9 +69,11 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 16. Protection against overwriting an existing ChatGPT draft before result submission.
 17. Popup profile selector for viewing any known tab profile's latest report or queued task.
 18. Popup copy and delete controls for the selected profile's latest report.
-19. Editable display names for the selected profile, including profiles belonging to other tabs.
-18. Unauthenticated liveness endpoint.
-19. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
+20. Editable display names for the selected profile, including profiles belonging to other tabs.
+21. Unauthenticated liveness endpoint.
+22. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
+23. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, idempotency protection, and explicit uncertain-delivery review.
+24. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
 
 ## 4. Repository layout
 
@@ -72,16 +83,25 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 compose.yaml
 README.md
 BRIDGE_REFERENCE.md
+context_injection/
+  ├── Ordis.txt
+  ├── Magnus.txt
+  ├── Orchestrator.txt
+  └── README.md
 api/main.py
 api/profile_system.py
+api/cross_convo.py
 api/requirements.txt
 api/.env.example
 api/test_main.py
+api/test_cross_convo.py
 extension/manifest.json
 extension/popup.html
 extension/popup.js
 extension/content.js
 extension/background.js
+images/Extension_Pop-up.png
+images/logo.png
 ```
 
 ## 5. File reference
@@ -121,6 +141,10 @@ Classes and functions:
 - `run_openclaw(task_id, task)`: updates task lifecycle fields, launches the configured OpenClaw CLI, captures output and records success/failure.
 - `startup()`: creates or migrates the task table before requests are accepted.
 - `health()`: unauthenticated liveness response; does not test OpenClaw connectivity.
+- `get_profile_context(profile_name)`: returns the matching UTF-8 context file from the repository-root `context_injection/` directory; validates the profile name and confines resolved paths to that directory.
+- `insert_task_record(...)` / `update_task_record(...)`: keep SQLite writes in worker threads when called from async task execution.
+- `start_background_task(coroutine)`: retains a strong reference to each in-flight task until completion.
+- `mark_task_failed(task_id, message)`: records execution failures without masking the original error.
 - `submit_task(body)`: inserts a queued task with profile metadata, starts its background run and returns HTTP 202.
 - `list_tasks(profile_id, limit)`: lists recent tasks, optionally filtered by Bridge profile ID.
 - `list_profile_tasks(profile_id, limit)`: lists tasks belonging to exactly one profile.
@@ -142,6 +166,19 @@ HTTP API:
 - `GET /v1/profiles/{profile_id}/tasks`: authenticated profile-specific task list.
 - `GET /v1/tasks/{task_id}`: authenticated status and execution result.
 - `DELETE /v1/tasks/{task_id}`: authenticated deletion of a finished task/report.
+- `GET /v1/context/{profile_name}`: authenticated read of one recipient's root-level context file.
+
+### `api/cross_convo.py`
+Owns the SQLite-backed cross-chat ping lifecycle:
+- Creates and migrates the message and idempotency tables.
+- Queues pings with sender/recipient tab IDs and saved profile names.
+- Formats canonical `To:` and `From:` headers in inbox responses.
+- Atomically claims and starts deliveries; completed sends consume both queue and dedup records.
+- Converts stale reservations/sends to `uncertain` instead of blindly retrying them; recipient-side review can explicitly retry or discard them.
+- Deletes all queued messages and dedup records associated with a tab when its Bridge closes.
+
+### `api/test_cross_convo.py`
+Regression tests for concurrent claims, stale reservation handling, queue cleanup, sender/recipient headers, idempotency, and uncertain-delivery resolution.
 
 ### `api/profile_system.py`
 Owns the backend profile feature in one module:
@@ -152,7 +189,7 @@ Owns the backend profile feature in one module:
 The browser extension still owns browser-tab profile creation, profile-name editing, queued-task/report storage and delivery to the originating tab. Those browser APIs cannot be moved into a Python backend module.
 
 ### `api/test_main.py`
-Unit tests for JSON output parsing, profile request metadata, backward-compatible request defaults, migration of an existing SQLite table and idempotent schema setup. Tests do not launch OpenClaw or run a live FastAPI integration flow.
+Unit tests for JSON output parsing, profile request metadata, backward-compatible request defaults, task-table migration, root-level recipient context loading, missing files and path traversal rejection. Tests do not launch OpenClaw or run a live FastAPI integration flow.
 
 ### `extension/manifest.json`
 Chrome Manifest V3 manifest. Grants storage and tabs permissions, registers `background.js` as the service worker and `content.js` on ChatGPT pages, and grants local API host access.
@@ -163,12 +200,12 @@ Owns the authenticated API handoff and polling lifecycle.
 - `getConnection()`: reads the current API URL and bearer token from extension storage.
 - `apiRequest(path, options)`: performs authenticated JSON requests and normalizes API errors.
 - `formatReport(task, result)`: formats execution output and includes profile/tab metadata.
-- `getTabProfile(tabId)`: resolves or creates the Bridge profile associated with a sender tab.
+- `getTabProfile(tabId)`: resolves the saved Bridge profile for a sender tab and fails explicitly if identity is missing or ambiguous.
 - `runTask(taskId, task, tabId, profile)`: polls the task, saves its report under the profile ID, and sends the report to the original tab ID.
 - Runtime message handler: accepts task messages from the content script, resolves the sender tab profile, submits the task with profile metadata, stores a profile-specific queued preview and starts polling.
 
 ### `extension/content.js`
-Runs on ChatGPT pages. It watches new assistant turns for complete task tags while armed, waits for generation/text stability, and forwards task text to the extension service worker. When a result arrives, it checks that the composer is empty, inserts the report and submits it. It does not overwrite an existing draft. It also watches for ChatGPT's visible context-window-full panel and can click that panel's New chat button when the Bridge is armed.
+Runs on ChatGPT pages. It watches new assistant turns for complete task and ping tags while armed, waits for generation/text stability, and forwards them to the extension service worker. Incoming pings are formatted with optional recipient context loaded through the background worker before the API-generated To/From headers. Task results are inserted only when the composer is empty; existing drafts are not overwritten. It also watches for ChatGPT's visible context-window-full panel and can click that panel's New chat button when the Bridge is armed.
 
 ### `extension/popup.html`
 Defines the dark monochrome popup shell, API URL/token fields, open/close controls, status, report surface and copy/delete controls. The profile selector and name editor are created by `popup.js` inside the existing popup layout.
@@ -219,13 +256,14 @@ The API considers a task successful when the CLI exit code is zero and the parse
 ## 9. Suggested verification
 
 1. Install API dependencies and run `python -m unittest -v test_main.py` from the `api` directory.
-2. Start Uvicorn on `127.0.0.1:8765`.
-3. Reload the unpacked extension from `extension/` and refresh ChatGPT tabs.
-4. Open two ChatGPT tabs. Give each a distinct profile name in the extension popup.
-5. Open the Bridge in both tabs and submit different harmless tagged tasks.
-6. Confirm each report returns to its originating tab and that the popup shows only the active tab's profile report.
-7. Query `GET /v1/profiles/{profile_id}/tasks` for each profile and confirm task histories do not mix.
-8. Close one tab and verify the other tab continues to operate normally.
+2. Run both API test modules from the `api` directory with `python -m unittest -v test_main.py test_cross_convo.py`.
+3. Start Uvicorn on `127.0.0.1:8765`.
+4. Reload the unpacked extension from `extension/` and refresh ChatGPT tabs.
+5. Open two ChatGPT tabs. Give each a distinct profile name in the extension popup.
+6. Open the Bridge in both tabs and submit different harmless tagged tasks and pings.
+7. Confirm reports return to their originating tabs and ping headers/context match the recipient and sender profiles.
+8. Query `GET /v1/profiles/{profile_id}/tasks` for each profile and confirm task histories do not mix.
+9. Close one tab and verify the other tab continues to operate normally.
 
 ---
 Keep this reference synchronized whenever source files change. This document distinguishes implemented behavior from placeholders and future work.
