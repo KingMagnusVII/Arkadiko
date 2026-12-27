@@ -3,9 +3,25 @@ const DEFAULT_ENDPOINT = "http://127.0.0.1:8765";
 const POLL_INTERVAL_MS = 250;
 const MAX_POLL_ATTEMPTS = 1320;
 
+function normalizeLocalEndpoint(value) {
+  let url;
+  try {
+    url = new URL(String(value || DEFAULT_ENDPOINT).trim());
+  } catch {
+    throw new Error("The API URL must be a valid local HTTP URL.");
+  }
+  if (url.protocol !== "http:" ||
+      !["127.0.0.1", "localhost"].includes(url.hostname) ||
+      url.username || url.password || url.search || url.hash ||
+      (url.pathname !== "/" && url.pathname !== "")) {
+    throw new Error("The API URL must use HTTP on 127.0.0.1 or localhost.");
+  }
+  return url.origin;
+}
+
 async function getConnection() {
   const saved = await chrome.storage.local.get(["endpoint", "token"]);
-  const endpoint = (saved.endpoint || DEFAULT_ENDPOINT).replace(/\/$/, "");
+  const endpoint = normalizeLocalEndpoint(saved.endpoint || DEFAULT_ENDPOINT);
   const token = (saved.token || "").trim();
   if (!token) throw new Error("Add your local Bridge token in the extension popup first.");
   return { endpoint, token };
