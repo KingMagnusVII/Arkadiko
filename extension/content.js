@@ -478,12 +478,32 @@
   }
 
   // Read the shared editable context afresh for every task and incoming ping.
+  // This file is optional: an empty or missing file simply adds no context.
   async function loadBridgeContext() {
     try {
       const response = await fetch(chrome.runtime.getURL("BRIDGE_CONTEXT.md"));
       return response.ok ? (await response.text()).trim() : "";
     } catch (error) {
       console.warn("Could not load BRIDGE_CONTEXT.md; continuing without supplemental context.", error);
+      return "";
+    }
+  }
+
+  // Resolve a recipient-specific file only after the inbox tells us the target
+  // profile. For example, a tab named "Research" uses extension/Research.txt.
+  // Keep the profile name as the filename (URL-encoded), but reject path
+  // separators and dot segments so a profile name cannot escape this folder.
+  async function loadTargetBridgeContext(targetProfileName) {
+    const target = String(targetProfileName || "").trim();
+    if (!target || target === "." || target === ".." || /[\\/\\\\\\0]/.test(target)) return "";
+
+    try {
+      const filename = encodeURIComponent(target) + ".txt";
+      const response = await fetch(chrome.runtime.getURL(filename));
+      // A missing per-target file is normal; continue with shared context only.
+      return response.ok ? (await response.text()).trim() : "";
+    } catch (error) {
+      console.warn("Could not load the context file for recipient profile " + target + ".", error);
       return "";
     }
   }
@@ -541,10 +561,22 @@
             "\nFrom: " + (item.source_profile_name || "ChatGPT") +
             "\n\n" + item.message
           );
-          const bridgeContext = await loadBridgeContext();
-          // Keep shared context ahead of the routing headers and ping body.
-          const addressedMessage = bridgeContext
-            ? "[Supplemental Bridge context]\n" + bridgeContext + "\n\n" + formattedMessage
+          // Resolve the recipient first, then look for its optional [target].txt
+          // file. Both shared and recipient-specific context stay before To/From.
+          const targetProfileName = item.target_profile_name || "Unknown";
+          const [sharedContext, targetContext] = await Promise.all([
+            loadBridgeContext(),
+            loadTargetBridgeContext(targetProfileName)
+          ]);
+          const contextSections = [];
+          if (sharedContext) {
+            contextSections.push("[Shared Bridge context]\n" + sharedContext);
+          }
+          if (targetContext) {
+            contextSections.push("[Context for " + targetProfileName + "]\n" + targetContext);
+          }
+          const addressedMessage = contextSections.length
+            ? contextSections.join("\n\n") + "\n\n" + formattedMessage
             : formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
