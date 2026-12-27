@@ -496,7 +496,8 @@
   async function loadTargetBridgeContext(targetProfileName) {
     const target = String(targetProfileName || "").trim();
     if (!target || target === "." || target === ".." ||
-        target.includes("/") || target.includes("\\\\") || target.includes("\\0")) return "";
+        target.includes("/") || target.includes(String.fromCharCode(92)) ||
+        target.includes(String.fromCharCode(0))) return "";
 
     try {
       const filename = encodeURIComponent(target) + ".txt";
