@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -50,6 +51,7 @@ def start_background_task(coroutine: Any) -> asyncio.Task[None]:
 
 
 app = FastAPI(title="OpenClaw ChatGPT Bridge API", version="0.4.0")
+logger = logging.getLogger(__name__)
 
 
 class TaskRequest(ProfileTaskFields):
@@ -101,6 +103,18 @@ def update_task_record(task_id: str, sql: str, parameters: tuple[Any, ...]) -> N
     """Run one task-ledger update in a worker thread."""
     with db_connection() as db:
         db.execute(sql, (*parameters, task_id))
+
+
+async def mark_task_failed(task_id: str, message: str) -> None:
+    """Persist a task failure without allowing a secondary DB error to escape."""
+    try:
+        await asyncio.to_thread(
+            update_task_record, task_id,
+            "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
+            (utc_now(), message),
+        )
+    except Exception:
+        logger.exception("Could not persist failure state for OpenClaw task %s", task_id)
 
 
 def ensure_task_schema(db: sqlite3.Connection) -> None:
@@ -211,19 +225,17 @@ async def run_openclaw(task_id: str, task: str) -> None:
         )
     except asyncio.TimeoutError:
         if process is not None and process.returncode is None:
-            process.kill()
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
             await process.communicate()
-        await asyncio.to_thread(
-            update_task_record, task_id,
-            "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
-            (utc_now(), f"OpenClaw did not finish within {TIMEOUT} seconds."),
+        await mark_task_failed(
+            task_id, f"OpenClaw did not finish within {TIMEOUT} seconds."
         )
     except Exception as exc:
-        await asyncio.to_thread(
-            update_task_record, task_id,
-            "UPDATE tasks SET status='failed', completed_at=?, error=? WHERE task_id=?",
-            (utc_now(), f"{type(exc).__name__}: {exc}"),
-        )
+        logger.exception("OpenClaw task %s failed", task_id)
+        await mark_task_failed(task_id, f"{type(exc).__name__}: {exc}")
 
 
 @app.on_event("startup")
