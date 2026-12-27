@@ -8,6 +8,7 @@ import os
 from contextlib import contextmanager
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from datetime import datetime, timedelta, timezone
 
@@ -257,6 +258,16 @@ class CrossConvoReservationTests(unittest.TestCase):
             for row in self.db.execute("PRAGMA table_info(cross_convo_messages)")
         }
         self.assertIn("reserved_at", columns)
+
+    def test_sender_profile_name_is_required(self):
+        with self.assertRaises(ValidationError):
+            PingRequest(
+                source_tab_id=1,
+                target_tab_id=3,
+                target_profile_name="Magnus",
+                message="hello",
+                message_id="missing-sender-name",
+            )
 
     def test_sender_and_recipient_names_are_returned_in_inbox(self):
         send = self._endpoint("/v1/cross-convo/messages")
