@@ -479,7 +479,7 @@
 
   // Ask the extension service worker to load the addressed profile's file.
   // The worker adds the API token and performs the cross-origin localhost request.
-  async function loadTargetBridgeContext(targetProfileName) {
+  async function loadTargetBridgeContext(targetProfileName, tabId) {
     const target = String(targetProfileName || "").trim();
     if (!target || target === "." || target === ".." ||
         target.includes("/") || target.includes(String.fromCharCode(92)) ||
@@ -488,6 +488,7 @@
     try {
       const result = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-get-recipient-context",
+        tabId,
         profileName: target
       });
       if (!result?.ok) throw new Error(result?.error || "Context lookup failed.");
@@ -509,10 +510,10 @@
     try {
       const composer = findComposer();
       if (!composer || composerText(composer).trim()) return;
-      const saved = await chrome.storage.local.get(["endpoint", "token"]);
-      const endpoint = (saved.endpoint || "http://127.0.0.1:8765").replace(/\/$/, "");
-      const token = (saved.token || "").trim();
-      if (!token) return;
+      // The service worker owns API connection settings and authentication.
+      // Keep the no-token idle behavior without reading an unused endpoint here.
+      const { token = "" } = await chrome.storage.local.get("token");
+      if (!token.trim()) return;
       const identity = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-current-tab-id" });
       if (!identity?.ok || !Number.isInteger(identity.tabId)) return;
       const inboxResult = await chrome.runtime.sendMessage({
@@ -555,7 +556,7 @@
           // Identify the addressed profile before reading its optional context file.
           // Its instructions are inserted before the API-generated To/From headers.
           const targetProfileName = item.target_profile_name || "Unknown";
-          const targetContext = await loadTargetBridgeContext(targetProfileName);
+          const targetContext = await loadTargetBridgeContext(targetProfileName, identity.tabId);
           const addressedMessage = targetContext
             ? "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage
             : formattedMessage;
