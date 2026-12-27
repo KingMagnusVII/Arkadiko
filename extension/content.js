@@ -500,7 +500,7 @@
         target.includes(String.fromCharCode(0))) return "";
 
     try {
-      const filename = encodeURIComponent(target) + ".txt";
+      const filename = "contexts/" + encodeURIComponent(target) + ".txt";
       const response = await fetch(chrome.runtime.getURL(filename));
       // A missing per-target file is normal; continue with shared context only.
       return response.ok ? (await response.text()).trim() : "";
