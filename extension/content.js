@@ -477,26 +477,23 @@
     }
   }
 
-  // Ask the authenticated local API for the file belonging to the addressed
-  // profile. The files live at the repository root, outside the extension package.
-  async function loadTargetBridgeContext(targetProfileName, endpoint, token) {
+  // Ask the extension service worker to load the addressed profile's file.
+  // The worker adds the API token and performs the cross-origin localhost request.
+  async function loadTargetBridgeContext(targetProfileName) {
     const target = String(targetProfileName || "").trim();
     if (!target || target === "." || target === ".." ||
         target.includes("/") || target.includes(String.fromCharCode(92)) ||
         target.includes(String.fromCharCode(0))) return "";
 
     try {
-      const url = endpoint + "/v1/context/" + encodeURIComponent(target);
-      const response = await fetch(url, {
-        headers: { Authorization: "Bearer " + token }
+      const result = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-get-recipient-context",
+        profileName: target
       });
-      if (!response.ok) {
-        throw new Error("Bridge API returned HTTP " + response.status + " while loading recipient context.");
-      }
-      const result = await response.json();
+      if (!result?.ok) throw new Error(result?.error || "Context lookup failed.");
       return typeof result.context === "string" ? result.context.trim() : "";
     } catch (error) {
-      // Context is optional: a context lookup failure must not block ping delivery.
+      // Context is optional: a lookup failure must never block ping delivery.
       console.warn("Could not load the context file for recipient profile " + target + ".", error);
       return "";
     }
@@ -558,7 +555,7 @@
           // Identify the addressed profile before reading its optional context file.
           // Its instructions are inserted before the API-generated To/From headers.
           const targetProfileName = item.target_profile_name || "Unknown";
-          const targetContext = await loadTargetBridgeContext(targetProfileName, endpoint, token);
+          const targetContext = await loadTargetBridgeContext(targetProfileName);
           const addressedMessage = targetContext
             ? "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage
             : formattedMessage;
