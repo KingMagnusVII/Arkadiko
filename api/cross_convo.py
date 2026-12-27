@@ -334,7 +334,7 @@ def create_cross_convo_router(
                  dependencies=[Depends(require_token)])
     def complete_message(
         message_id: str, body: AcknowledgeRequest
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         """Remove a ping after the recipient confirms ChatGPT accepted it."""
         with db_connection() as db:
             # Atomically erase both the queue row and its idempotency record.
