@@ -69,11 +69,11 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 16. Protection against overwriting an existing ChatGPT draft before result submission.
 17. Popup profile selector for viewing any known tab profile's latest report or queued task.
 18. Popup copy and delete controls for the selected profile's latest report.
-20. Editable display names for the selected profile, including profiles belonging to other tabs.
-21. Unauthenticated liveness endpoint.
-22. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
-23. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, idempotency protection, and explicit uncertain-delivery review.
-24. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
+19. Editable display names for the selected profile, including profiles belonging to other tabs.
+20. Unauthenticated liveness endpoint.
+21. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
+22. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, idempotency protection, and explicit uncertain-delivery review.
+23. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
 
 ## 4. Repository layout
 
@@ -255,7 +255,7 @@ The API considers a task successful when the CLI exit code is zero and the parse
 
 ## 9. Suggested verification
 
-1. Install API dependencies and run `python -m unittest -v test_main.py` from the `api` directory.
+1. Install API dependencies from `api/requirements.txt`.
 2. Run both API test modules from the `api` directory with `python -m unittest -v test_main.py test_cross_convo.py`.
 3. Start Uvicorn on `127.0.0.1:8765`.
 4. Reload the unpacked extension from `extension/` and refresh ChatGPT tabs.
