@@ -68,10 +68,29 @@ function currentSettings() {
   };
 }
 
+function validateLocalEndpoint(value) {
+  let url;
+  try {
+    url = new URL(String(value || "").trim());
+  } catch {
+    throw new Error("Enter a valid local API URL.");
+  }
+  if (url.protocol !== "http:" ||
+      !["127.0.0.1", "localhost"].includes(url.hostname) ||
+      url.username || url.password || url.search || url.hash ||
+      (url.pathname !== "/" && url.pathname !== "")) {
+    throw new Error("The API URL must use HTTP on 127.0.0.1 or localhost.");
+  }
+}
+
 function persistSettings(showConfirmation = false) {
   if (!restoreComplete) return settingsWrite;
   settingsWrite = settingsWrite.catch(() => {})
-    .then(() => chrome.storage.local.set(currentSettings()))
+    .then(() => {
+      const settings = currentSettings();
+      validateLocalEndpoint(settings.endpoint);
+      return chrome.storage.local.set(settings);
+    })
     .then(() => { if (showConfirmation) setStatus("Connection settings saved locally."); })
     .catch(error => setStatus("Could not save settings: " + error.message, "error"));
   return settingsWrite;
