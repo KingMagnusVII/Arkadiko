@@ -1,9 +1,19 @@
 # Unit tests for OpenClaw JSON-output parsing and tab-profile persistence.
 
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from main import TaskRequest, ensure_task_schema, extract_agent_output
+from fastapi import HTTPException
+
+from main import (
+    TaskRequest,
+    ensure_task_schema,
+    extract_agent_output,
+    get_profile_context,
+)
 
 
 class AgentOutputTests(unittest.TestCase):
@@ -88,6 +98,38 @@ class TabProfileTests(unittest.TestCase):
         columns = [row["name"] for row in db.execute("PRAGMA table_info(tasks)")]
         self.assertEqual(columns.count("profile_id"), 1)
         db.close()
+
+
+
+class ContextInjectionTests(unittest.TestCase):
+    """Verify root-level recipient context lookup and path validation."""
+
+    def test_loads_the_matching_recipient_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "Magnus.txt").write_text("Follow the Magnus context.", encoding="utf-8")
+            with patch("main.CONTEXT_DIR", Path(directory)):
+                result = get_profile_context("Magnus")
+
+        self.assertEqual(result, {
+            "profile_name": "Magnus",
+            "context": "Follow the Magnus context.",
+        })
+
+    def test_missing_context_file_returns_empty_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("main.CONTEXT_DIR", Path(directory)):
+                result = get_profile_context("Orchestrator")
+
+        self.assertEqual(result, {"profile_name": "Orchestrator", "context": ""})
+
+    def test_rejects_path_traversal_and_path_separators(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("main.CONTEXT_DIR", Path(directory)):
+                for profile_name in ("../.env", "folder\\Magnus", "folder/Magnus"):
+                    with self.subTest(profile_name=profile_name):
+                        with self.assertRaises(HTTPException) as raised:
+                            get_profile_context(profile_name)
+                        self.assertEqual(raised.exception.status_code, 400)
 
 
 if __name__ == "__main__":
