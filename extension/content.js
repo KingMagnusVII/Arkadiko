@@ -477,23 +477,26 @@
     }
   }
 
-  // Resolve the recipient-specific file only after the inbox identifies the
-  // target profile. For example, "Ordis" maps to
-  // extension/context_injection/Ordis.txt.
-  // URL-encode the profile name and reject path separators/dot segments so a
-  // profile name cannot escape the context_injection folder.
-  async function loadTargetBridgeContext(targetProfileName) {
+  // Ask the authenticated local API for the file belonging to the addressed
+  // profile. The files live at the repository root, outside the extension package.
+  async function loadTargetBridgeContext(targetProfileName, endpoint, token) {
     const target = String(targetProfileName || "").trim();
     if (!target || target === "." || target === ".." ||
         target.includes("/") || target.includes(String.fromCharCode(92)) ||
         target.includes(String.fromCharCode(0))) return "";
 
     try {
-      const filename = "context_injection/" + encodeURIComponent(target) + ".txt";
-      const response = await fetch(chrome.runtime.getURL(filename));
-      // A missing recipient-specific file is normal; deliver without extra context.
-      return response.ok ? (await response.text()).trim() : "";
+      const url = endpoint + "/v1/context/" + encodeURIComponent(target);
+      const response = await fetch(url, {
+        headers: { Authorization: "Bearer " + token }
+      });
+      if (!response.ok) {
+        throw new Error("Bridge API returned HTTP " + response.status + " while loading recipient context.");
+      }
+      const result = await response.json();
+      return typeof result.context === "string" ? result.context.trim() : "";
     } catch (error) {
+      // Context is optional: a context lookup failure must not block ping delivery.
       console.warn("Could not load the context file for recipient profile " + target + ".", error);
       return "";
     }
@@ -555,7 +558,7 @@
           // Identify the addressed profile before reading its optional context file.
           // Its instructions are inserted before the API-generated To/From headers.
           const targetProfileName = item.target_profile_name || "Unknown";
-          const targetContext = await loadTargetBridgeContext(targetProfileName);
+          const targetContext = await loadTargetBridgeContext(targetProfileName, endpoint, token);
           const addressedMessage = targetContext
             ? "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage
             : formattedMessage;
