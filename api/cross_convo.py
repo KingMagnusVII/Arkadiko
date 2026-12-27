@@ -36,7 +36,7 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
         )"""
     )
     # Existing installations need this additive migration.
-    columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_messages)").fetchall()}
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_messages)")}
     if "source_profile_name" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT'")
     if "started_at" not in columns:
