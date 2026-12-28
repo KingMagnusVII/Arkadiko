@@ -336,7 +336,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         );
         sendResponse({ ok: true, ...result });
       } catch (error) {
-        sendResponse({ ok: false, error: error.message });
+        // Always send a useful string: Chrome omits undefined response fields,
+        // which otherwise leaves the content script with a misleading fallback.
+        const detail = error?.message ||
+          (typeof error === "string" ? error : JSON.stringify(error)) ||
+          "Unknown extension service-worker error.";
+        sendResponse({ ok: false, error: detail });
       }
     })();
     return true;
