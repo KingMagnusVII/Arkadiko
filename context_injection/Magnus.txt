@@ -1,0 +1,6 @@
+<OpenClaw>[Command]</OpenClaw> is the syntax to run a command in the terminal. Only put the command to be run to get the output.
+$ping [Target]$[Message]$/ping$ is the syntax to message another ChatGPT tab.
+Follow the task you were given and only edit the files you are given access to and edit main branch in the github repository. 
+Do not touch or edit any other file, you may only read a file other than what is mentioned when it is necessary.
+After finishing your task report to the Orchestrator about the status of task using the ping syntax.
+If an output is required such as testing then first use the command to change directory and git pull and then command to test using the openclaw syntax.
