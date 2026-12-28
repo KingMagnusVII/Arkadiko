@@ -218,7 +218,11 @@
     if (!stateReady) await stateReadyPromise;
     enabled = next === true;
     if (enabled) {
+      // Treat everything already visible at the moment of opening as history.
+      // Only responses created after opening may be inspected for automation.
       seedHistory();
+      seedPingHistory();
+      taskHistoryReady = true;
       handleContextWindowFull();
     }
     const stateResult = await chrome.runtime.sendMessage({ type: "openclaw-bridge-set-tab-state", enabled });
@@ -236,10 +240,13 @@
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   async function initializeTaskHistory() {
+    // Do not inspect conversation content until the user opens the Bridge.
+    if (!stateReady) await stateReadyPromise;
+    if (!enabled) return;
     const deadline = Date.now() + 20000;
     let previousSnapshot = null;
     let stableChecks = 0;
-    while (Date.now() < deadline && stableChecks < 4) {
+    while (enabled && Date.now() < deadline && stableChecks < 4) {
       const composerReady = Boolean(findComposer());
       const snapshot = Array.from(document.querySelectorAll(SELECTOR))
         .map(element => getText(normalize(element) || element)).join("\\n");
@@ -251,6 +258,7 @@
       previousSnapshot = snapshot;
       await sleep(350);
     }
+    if (!enabled) return;
     seedHistory();
     taskHistoryReady = true;
   }
@@ -612,6 +620,8 @@
       enabled = message.enabled === true;
       if (enabled) {
         seedHistory();
+        seedPingHistory();
+        taskHistoryReady = true;
         handleContextWindowFull();
       } else {
         contextFullClickInProgress = false;
@@ -651,6 +661,8 @@
         enabled = saved?.ok === true && saved.enabled === true;
       if (enabled) {
         seedHistory();
+        seedPingHistory();
+        taskHistoryReady = true;
         handleContextWindowFull();
       } else {
         contextFullClickInProgress = false;
@@ -815,10 +827,13 @@
   // content script starts. Wait for the conversation to settle, then mark every
   // already-rendered turn as historical before allowing outgoing ping scans.
   async function initializePingHistory() {
+    // Closed tabs must not read assistant text just to build ping history.
+    if (!stateReady) await stateReadyPromise;
+    if (!enabled) return;
     const deadline = Date.now() + 20000;
     let previousSnapshot = "";
     let stableChecks = 0;
-    while (Date.now() < deadline && stableChecks < 4) {
+    while (enabled && Date.now() < deadline && stableChecks < 4) {
       const composerReady = Boolean(findComposer());
       const snapshot = Array.from(document.querySelectorAll(SELECTOR))
         .map(element => getText(normalize(element) || element)).join("\\n");
@@ -830,6 +845,7 @@
       previousSnapshot = snapshot;
       await sleep(350);
     }
+    if (!enabled) return;
     seedPingHistory();
   }
 
@@ -867,6 +883,8 @@
           if (processed.has(key) || pingHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
           const requestId = await getPingRequestId(node, key);
+          // The Bridge may have been closed while the request ID was computed.
+          if (!stateReady || !enabled) break;
           const result = await chrome.runtime.sendMessage({
             type: "openclaw-bridge-send-ping",
             targetName: ping.targetName,
@@ -890,6 +908,8 @@
     pingTimers.set(node, timer);
   }
   const pingObserver = new MutationObserver(records => {
+    // Mutation observation is dormant while the Bridge is closed.
+    if (!stateReady || !enabled) return;
     for (const record of records) {
       const element = record.target instanceof Element ? record.target : record.target?.parentElement;
       if (!element) continue;
@@ -908,6 +928,7 @@
     childList: true, subtree: true, characterData: true, attributes: true
   });
   setInterval(() => {
+    if (!stateReady || !enabled) return;
     document.querySelectorAll(SELECTOR).forEach(schedulePings);
     pollPingInbox();
   }, 1500);
