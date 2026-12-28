@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+# ---------------------------------------------------------------------------
+# Imports
+# ---------------------------------------------------------------------------
+
 import asyncio
 import json
 import logging
@@ -26,6 +30,9 @@ from profile_system import (
 from cross_convo import create_cross_convo_router, ensure_cross_convo_schema
 
 
+# ---------------------------------------------------------------------------
+# Configuration and shared application state
+# ---------------------------------------------------------------------------
 # Load API-local settings first, then repository-root settings as a fallback.
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
@@ -56,6 +63,9 @@ BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
 logger = logging.getLogger(__name__)
 
 
+# ---------------------------------------------------------------------------
+# Background task lifecycle and request models
+# ---------------------------------------------------------------------------
 def start_background_task(coroutine: Any) -> asyncio.Task[None]:
     """Schedule a task and retain it until its completion callback runs."""
     task = asyncio.create_task(coroutine)
@@ -70,6 +80,9 @@ class TaskRequest(ProfileTaskFields):
     task: str = Field(min_length=1, max_length=12000)
 
 
+# ---------------------------------------------------------------------------
+# SQLite connection and schema management
+# ---------------------------------------------------------------------------
 def utc_now() -> str:
     """Return a timezone-aware UTC timestamp for database records."""
     return datetime.now(timezone.utc).isoformat()
@@ -134,6 +147,9 @@ app = FastAPI(
 )
 
 
+# ---------------------------------------------------------------------------
+# Task persistence helpers
+# ---------------------------------------------------------------------------
 def insert_task_record(
     task_id: str,
     task: str,
@@ -177,6 +193,9 @@ async def mark_task_failed(task_id: str, message: str) -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# Authentication and stored-result serialization
+# ---------------------------------------------------------------------------
 def require_token(authorization: str | None = Header(default=None)) -> None:
     """Require a configured bearer token for protected API endpoints."""
     if not TOKEN or TOKEN.startswith("replace-with-"):
@@ -194,6 +213,9 @@ def task_record(row: sqlite3.Row) -> dict[str, Any]:
     return dict(row)
 
 
+# ---------------------------------------------------------------------------
+# OpenClaw output parsing and process execution
+# ---------------------------------------------------------------------------
 def extract_agent_output(raw_stdout: str) -> tuple[str, str | None]:
     """Extract the final text and any reported error from OpenClaw JSON output."""
     try:
@@ -308,6 +330,9 @@ async def run_openclaw(task_id: str, task: str) -> None:
         await mark_task_failed(task_id, f"{type(exc).__name__}: {exc}")
 
 
+# ---------------------------------------------------------------------------
+# HTTP endpoints: health and recipient context
+# ---------------------------------------------------------------------------
 @app.get("/health")
 async def health() -> dict[str, str]:
     """Expose a lightweight liveness check for the local bridge."""
@@ -365,6 +390,9 @@ def get_profile_context(profile_name: str) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# HTTP endpoints: task submission and feature routers
+# ---------------------------------------------------------------------------
 @app.post("/v1/tasks", dependencies=[Depends(require_token)], status_code=202)
 async def submit_task(body: TaskRequest) -> dict[str, str]:
     """Queue a task and start its OpenClaw process in the background."""
@@ -388,6 +416,9 @@ app.include_router(create_profile_router(db_connection, task_record, require_tok
 app.include_router(create_cross_convo_router(db_connection, require_token))
 
 
+# ---------------------------------------------------------------------------
+# HTTP endpoints: task inspection and cleanup
+# ---------------------------------------------------------------------------
 @app.get("/v1/tasks/{task_id}", dependencies=[Depends(require_token)])
 def get_task(task_id: str) -> dict[str, Any]:
     """Return the current persisted state and output for one task."""
