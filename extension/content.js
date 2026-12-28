@@ -489,14 +489,28 @@
 
     // Do not silently deliver without context: that made API/configuration
     // failures indistinguishable from a successful context injection.
-    const result = await chrome.runtime.sendMessage({
-      type: "openclaw-bridge-get-recipient-context",
-      tabId,
-      profileName: target
-    });
-    if (!result?.ok) {
+    // A sleeping/restarting extension service worker can occasionally fail to
+    // deliver its first response. Retry only a missing response; real API and
+    // validation errors are surfaced immediately and are not hidden.
+    let result;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      result = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-get-recipient-context",
+        tabId,
+        profileName: target
+      });
+      if (result && typeof result === "object") break;
+      if (attempt === 0) await sleep(300);
+    }
+    if (!result || typeof result !== "object") {
+      throw new Error(
+        "Could not load context for " + target +
+        ": the extension service worker did not respond. Reload the OpenClaw extension at opera://extensions and retry."
+      );
+    }
+    if (result.ok !== true) {
       throw new Error("Could not load context for " + target + ": " +
-        (result?.error || "The Bridge API did not return a successful lookup."));
+        (result.error || "The extension returned an unsuccessful context lookup."));
     }
     if (result.found !== true) {
       throw new Error("Context file " + target + ".txt was not found in the API's context_injection folder. " +
