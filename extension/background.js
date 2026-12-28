@@ -100,13 +100,26 @@ function withTabOperations(tabIds, operation) {
   return acquire(0);
 }
 async function clearTabPingQueue(tabId) {
-  // Serialize storage read/modify/write operations across tabs so concurrent
-  // cleanups cannot overwrite each other's pending-retry markers.
+  // Queue rows may outlive a browser tab if an earlier tab-close event was
+  // missed. Use the stable profile name as well as the transient tab ID.
   return withTabOperation(-1, async () => {
     const key = String(tabId);
-    const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
-    await chrome.storage.local.set({ bridgePendingQueueCleanup: { ...(saved.bridgePendingQueueCleanup || {}), [key]: true } });
-    const result = await apiRequest("/v1/cross-convo/queue?tab_id=" + encodeURIComponent(key), { method: "DELETE" });
+    const [{ bridgePendingQueueCleanup = {} }, { tabProfiles = {} }] =
+      await Promise.all([
+        chrome.storage.local.get("bridgePendingQueueCleanup"),
+        chrome.storage.local.get("tabProfiles")
+      ]);
+    const profileName = String(tabProfiles[key]?.name || "").trim();
+    await chrome.storage.local.set({
+      bridgePendingQueueCleanup: { ...bridgePendingQueueCleanup, [key]: true }
+    });
+
+    const params = new URLSearchParams({ tab_id: key });
+    if (profileName) params.set("profile_name", profileName);
+    const result = await apiRequest("/v1/cross-convo/queue?" + params.toString(), {
+      method: "DELETE"
+    });
+
     const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
     const next = { ...(latest.bridgePendingQueueCleanup || {}) };
     delete next[key];
