@@ -289,7 +289,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       message?.type === "openclaw-bridge-complete-ping") {
     (async () => {
       try {
-        const tabId = sender.tab?.id;
+        // Runtime messages from content scripts normally include sender.tab.
+        // Some Chromium/Opera service-worker paths omit it, so fall back to the
+        // tab ID supplied by the content script while still requiring that tab's
+        // Bridge session to be enabled. Reject an explicit sender mismatch.
+        const senderTabId = sender.tab?.id;
+        const tabId = Number.isInteger(senderTabId) ? senderTabId : message.tabId;
         if (!Number.isInteger(tabId) || tabId !== message.tabId) {
           throw new Error("The inbox request did not match the requesting ChatGPT tab.");
         }
@@ -300,7 +305,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const profileName = String(message.profileName || "").trim();
           if (!profileName) throw new Error("A recipient profile name is required for context lookup.");
           const result = await apiRequest("/v1/context/" + encodeURIComponent(profileName));
-          sendResponse({ ok: true, context: result.context || "" });
+          if (!result || result.profile_name !== profileName ||
+              typeof result.context !== "string" || typeof result.found !== "boolean") {
+            throw new Error("The context endpoint returned an invalid response. Restart the Bridge API from the updated repository.");
+          }
+          sendResponse({
+            ok: true,
+            profileName: result.profile_name,
+            context: result.context,
+            found: result.found,
+            contextLength: Number(result.context_length) || result.context.length
+          });
           return;
         }
         if (message.type === "openclaw-bridge-get-ping-inbox" || message.type === "openclaw-bridge-get-uncertain-pings") {
