@@ -136,17 +136,42 @@ def create_cross_convo_router(
 
 
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
-    def clear_tab_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
-        """Delete all ping records sent or received by the closing tab."""
+    def clear_tab_queue(
+        tab_id: int = Query(ge=0),
+        profile_name: str | None = Query(default=None, min_length=1, max_length=80),
+    ) -> dict[str, int]:
+        """Delete queued and in-flight pings tied to this tab or stable profile."""
+        name = profile_name.strip() if profile_name else None
         with db_connection() as db:
+            # Tab IDs change when a browser tab is closed and recreated. Also
+            # match the stable profile name so stale rows from an earlier tab
+            # session cannot be delivered when that profile is reopened.
+            matching_ids = db.execute(
+                """SELECT message_id FROM cross_convo_messages
+                   WHERE source_tab_id=? OR target_tab_id=?
+                      OR (? IS NOT NULL AND
+                          (lower(source_profile_name)=lower(?) OR
+                           lower(target_profile_name)=lower(?)))""",
+                (tab_id, tab_id, name, name, name),
+            ).fetchall()
+            message_ids = [row["message_id"] for row in matching_ids]
             cursor = db.execute(
                 """DELETE FROM cross_convo_messages
-                   WHERE source_tab_id=? OR target_tab_id=?""",
-                (tab_id, tab_id),
+                   WHERE source_tab_id=? OR target_tab_id=?
+                      OR (? IS NOT NULL AND
+                          (lower(source_profile_name)=lower(?) OR
+                           lower(target_profile_name)=lower(?)))""",
+                (tab_id, tab_id, name, name, name),
             )
             deleted_count = cursor.rowcount
-            # Remove matching idempotency records too. Otherwise a retry after
-            # reopening the Bridge is treated as a duplicate with no queue row.
+            # Delete matching dedup records by message ID as well as tab ID;
+            # otherwise an old idempotency key can block a fresh ping.
+            if message_ids:
+                placeholders = ",".join("?" for _ in message_ids)
+                db.execute(
+                    f"DELETE FROM cross_convo_dedup WHERE message_id IN ({placeholders})",
+                    message_ids,
+                )
             db.execute(
                 """DELETE FROM cross_convo_dedup
                    WHERE source_tab_id=? OR target_tab_id=?""",
