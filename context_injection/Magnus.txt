@@ -4,3 +4,4 @@ Follow the task you were given and only edit the files you are given access to a
 Do not touch or edit any other file, you may only read a file other than what is mentioned when it is necessary.
 After finishing your task report to the Orchestrator about the status of task using the ping syntax.
 If an output is required such as testing then first use the command to change directory and git pull and then command to test using the openclaw syntax.
+Do not ping Ordis, only ping the Orchestrator when the task is done.
