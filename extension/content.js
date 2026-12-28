@@ -7,6 +7,7 @@
   // ChatGPT's DOM varies by view and release, so support several known assistant-turn markers.
   const SELECTOR = [
     '[data-message-author-role="assistant"]',
+    '[data-chatgpt-assistant-response]',
     '[data-conversation-role="assistant"]',
     'article[data-turn="assistant"]',
     'section[data-turn="assistant"]',
@@ -95,9 +96,18 @@
   // Normalize both shapes to the actual assistant message before tracking it.
   function normalize(node) {
     if (!(node instanceof Element)) return null;
+    // Prefer the complete response container over its nested screen-reader
+    // heading. Current ChatGPT layouts expose the message at
+    // [data-chatgpt-assistant-response], while the heading also carries
+    // data-conversation-role="assistant" but contains only "ChatGPT said:".
+    const response = node.closest?.('[data-chatgpt-assistant-response]') ||
+      (node.matches('[data-chatgpt-assistant-response]') ? node : null);
+    if (response) return response;
     if (node.getAttribute("data-message-author-role") === "assistant") return node;
-    if (node.getAttribute("data-conversation-role") === "assistant") return node;
     if (node.matches('[data-content-search-unit-key$=":assistant"],[data-chatgpt-search-unit-key$=":assistant"]')) return node;
+    if (node.getAttribute("data-conversation-role") === "assistant") {
+      return node.closest?.('[data-chatgpt-assistant-response]') || node;
+    }
     if (node.getAttribute("data-turn") === "assistant" ||
         node.matches('[data-testid^="conversation-turn-"],[data-turn-key]')) {
       return node.querySelector(
@@ -116,9 +126,9 @@
     if (!(node instanceof Element)) return false;
     const roleMatch =
       node.getAttribute("data-message-author-role") === "assistant" ||
-      node.getAttribute("data-conversation-role") === "assistant" ||
+      node.matches('[data-chatgpt-assistant-response],[data-content-search-unit-key$=":assistant"],[data-chatgpt-search-unit-key$=":assistant"],[data-chatgpt-agent-turn-start]') ||
       node.getAttribute("data-turn") === "assistant" ||
-      node.matches('[data-content-search-unit-key$=":assistant"],[data-chatgpt-search-unit-key$=":assistant"],[data-chatgpt-agent-turn-start]');
+      node.getAttribute("data-conversation-role") === "assistant";
     if (roleMatch) return true;
     if (original instanceof Element) {
       if (original.getAttribute("data-turn") === "assistant") return true;
@@ -136,6 +146,8 @@
   function getText(node) {
     if (!(node instanceof Element)) return "";
     const content = node.querySelector?.(
+      '[data-chatgpt-assistant-response] [data-markdown-text-style="assistant-message"],' +
+      '[data-chatgpt-assistant-response] [data-response-body],' +
       '[data-message-author-role="assistant"] .markdown,' +
       '[data-message-author-role="assistant"] .prose,' +
       '[data-markdown-text-style="assistant-message"],' +
