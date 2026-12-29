@@ -13,6 +13,7 @@ from main import (
     ensure_task_schema,
     extract_agent_output,
     get_profile_context,
+    recover_interrupted_tasks,
 )
 
 
@@ -97,6 +98,35 @@ class TabProfileTests(unittest.TestCase):
         ensure_task_schema(db)
         columns = [row["name"] for row in db.execute("PRAGMA table_info(tasks)")]
         self.assertEqual(columns.count("profile_id"), 1)
+        db.close()
+
+    def test_startup_requeues_never_started_tasks_and_fails_ambiguous_runs(self):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        ensure_task_schema(db)
+        db.executemany(
+            """INSERT INTO tasks(task_id, task, status, created_at)
+               VALUES (?, ?, ?, ?)""",
+            [
+                ("queued-1", "echo queued", "queued", "2026-12-30T00:00:00+00:00"),
+                ("running-1", "do something", "running", "2026-12-30T00:01:00+00:00"),
+                ("done-1", "already done", "completed", "2026-12-30T00:02:00+00:00"),
+            ],
+        )
+
+        pending = recover_interrupted_tasks(db)
+
+        self.assertEqual(pending, [("queued-1", "echo queued")])
+        running = db.execute(
+            "SELECT status, completed_at, error FROM tasks WHERE task_id='running-1'"
+        ).fetchone()
+        self.assertEqual(running["status"], "failed")
+        self.assertIsNotNone(running["completed_at"])
+        self.assertIn("outcome is unknown", running["error"])
+        completed = db.execute(
+            "SELECT status FROM tasks WHERE task_id='done-1'"
+        ).fetchone()
+        self.assertEqual(completed["status"], "completed")
         db.close()
 
 
