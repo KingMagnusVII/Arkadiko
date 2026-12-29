@@ -51,6 +51,9 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
         """UPDATE cross_convo_messages SET reserved_at=created_at
            WHERE status='reserved' AND reserved_at IS NULL"""
     )
+    # Keep one idempotency record for each accepted request. Completed
+    # deliveries retain this row as a tombstone until the associated Bridge
+    # queue is cleared, preventing a delayed sender retry from recreating it.
     db.execute(
         """CREATE TABLE IF NOT EXISTS cross_convo_dedup (
             message_id TEXT PRIMARY KEY,
