@@ -231,7 +231,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         ).fetchone()["status"]
         self.assertEqual(status, "queued")
 
-    def test_completion_deletes_sending_ping_and_dedup_history(self):
+    def test_completion_deletes_queue_row_but_preserves_dedup_history(self):
         self.db.execute(
             """INSERT INTO cross_convo_dedup(
                 message_id, source_tab_id, target_tab_id, message, created_at
@@ -261,8 +261,25 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertIsNone(self.db.execute(
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone())
-        self.assertIsNone(self.db.execute(
+        # A completed ID remains as a tombstone so a retried POST cannot
+        # recreate the ping after the sender loses its original response.
+        self.assertIsNotNone(self.db.execute(
             "SELECT 1 FROM cross_convo_dedup WHERE message_id='ping-1'"
+        ).fetchone())
+
+        send = self._endpoint("/v1/cross-convo/messages")
+        replay = send(PingRequest(
+            source_tab_id=1,
+            target_tab_id=2,
+            source_profile_name="Main",
+            target_profile_name="Magnus",
+            message="hello",
+            message_id="ping-1",
+        ))
+        self.assertTrue(replay["duplicate"])
+        self.assertEqual(replay["status"], "already_processed_or_cancelled")
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone())
 
     def test_schema_migrates_reserved_at_column(self):
