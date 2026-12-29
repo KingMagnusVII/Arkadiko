@@ -129,6 +129,7 @@ def ensure_task_schema(db: sqlite3.Connection) -> None:
     )
     ensure_profile_schema(db)
 
+
 def recover_interrupted_tasks(db: sqlite3.Connection) -> list[tuple[str, str]]:
     """Fail ambiguous in-flight runs and return tasks that never started.
 
