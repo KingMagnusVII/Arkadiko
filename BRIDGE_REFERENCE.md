@@ -202,7 +202,7 @@ Owns the authenticated API handoff and polling lifecycle.
 - `formatReport(task, result)`: formats execution output and includes profile/tab metadata.
 - `getTabProfile(tabId)`: resolves the saved Bridge profile for a sender tab and fails explicitly if identity is missing or ambiguous.
 - `runTask(taskId, task, tabId, profile)`: polls the task, saves its report under the profile ID, and sends the report to the original tab ID.
-- Runtime message handler: accepts task messages from the content script, resolves the sender tab profile, submits the task with profile metadata, stores a profile-specific queued preview and starts polling.
+- Runtime message handler: accepts task messages from the content script, serializes task creation against Bridge open/close transitions, rejects submissions after the tab is disarmed, resolves the sender tab profile, submits the task with profile metadata, stores a profile-specific queued preview and starts polling.
 
 ### `extension/content.js`
 Runs on ChatGPT pages. It watches new assistant turns for complete task and ping tags while armed, waits for generation/text stability, and forwards them to the extension service worker. Incoming pings are formatted with optional recipient context loaded through the background worker before the API-generated To/From headers. Task results are inserted only when the composer is empty; existing drafts are not overwritten. It also watches for ChatGPT's visible context-window-full panel and can click that panel's New chat button when the Bridge is armed.
