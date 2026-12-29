@@ -238,13 +238,13 @@
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
   async function initializeTaskHistory() {
-    // Do not inspect conversation content until the user opens the Bridge.
+    // Match ping detection: do not scan restored turns until history has fully settled.
     if (!stateReady) await stateReadyPromise;
     if (!enabled) return;
     const deadline = Date.now() + 20000;
-    let previousSnapshot = null;
+    let previousSnapshot = "";
     let stableChecks = 0;
-    while (enabled && Date.now() < deadline && stableChecks < 4) {
+    while (enabled && Date.now() < deadline && stableChecks < 8) {
       const composerReady = Boolean(findComposer());
       const snapshot = Array.from(document.querySelectorAll(SELECTOR))
         .map(element => getText(normalize(element) || element)).join("\\n");
@@ -257,6 +257,11 @@
       await sleep(350);
     }
     if (!enabled) return;
+    // Fail closed: late-loaded historical turns must never become new tasks.
+    if (stableChecks < 8) {
+      console.warn("Task history did not finish hydrating; OpenClaw task detection remains paused.");
+      return;
+    }
     seedHistory();
     taskHistoryReady = true;
   }
@@ -704,17 +709,36 @@
         const tasks = extractTasks(completeText);
         if (!tasks.length) return;
 
-        // Track successful submissions per task occurrence, not per DOM node.
-        // If ChatGPT reuses a message node and appends the tag later, it is retried.
+        // Use the same stable turn identity as ping detection. Persist a deterministic
+        // signature before dispatch so reloads/overlapping observers cannot submit it twice.
+        const turnIdentity = getStablePingTurnIdentity(captureNode);
         const processed = processedTasks.get(captureNode) || new Set();
         for (let index = 0; index < tasks.length; index += 1) {
           const task = tasks[index];
           const taskKey = JSON.stringify([index, task]);
           if (processed.has(taskKey)) continue;
+          const signature = [location.pathname, turnIdentity, completeText, taskKey].join("|");
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
+          const requestId = Array.from(new Uint8Array(digest).slice(0, 16))
+            .map(value => value.toString(16).padStart(2, "0")).join("");
+          const storageKey = "bridgeTaskDispatches";
+          const stored = await chrome.storage.local.get(storageKey);
+          const dispatches = stored[storageKey] || {};
+          // A pending entry is intentionally treated as consumed: if the bridge
+          // lost the response to a POST, retrying blindly could create a duplicate.
+          if (dispatches[requestId]) {
+            processed.add(taskKey);
+            processedTasks.set(captureNode, processed);
+            continue;
+          }
 
           const queuedAt = new Date().toISOString();
           await chrome.storage.local.set({
-            bridgeQueuedTask: { task, queuedAt, sourceText: completeText },
+            [storageKey]: {
+              ...dispatches,
+              [requestId]: { state: "pending", task, queuedAt, turnIdentity }
+            },
+            bridgeQueuedTask: { task, queuedAt, sourceText: completeText, requestId },
             bridgeLastResult: null,
             bridgeLastStatus: { message: "Detected $OpenClaw$ task marker. Sending to local OpenClaw.", kind: "queued" }
           });
@@ -724,10 +748,19 @@
               type: "openclaw-bridge-submit-task", task
             });
             if (!response?.ok) throw new Error(response?.error || "Task submission failed.");
+            const latest = await chrome.storage.local.get(storageKey);
+            const latestDispatches = latest[storageKey] || {};
+            await chrome.storage.local.set({
+              [storageKey]: {
+                ...latestDispatches,
+                [requestId]: { ...latestDispatches[requestId], state: "submitted", taskId: response.taskId || null }
+              }
+            });
             processed.add(taskKey);
             processedTasks.set(captureNode, processed);
           } catch (error) {
-            await reportStatus("Could not send task to OpenClaw: " + error.message, "error");
+            await reportStatus("Could not send task to OpenClaw: " + error.message +
+              " The dispatch is held to prevent accidental duplicate submission.", "error");
           }
         }
       } finally {
@@ -967,9 +1000,9 @@
 
   // Do not interpret messages restored by a page reload as fresh assistant output.
   initializeTaskHistory().catch(error => {
-    console.warn("Could not wait for ChatGPT task history hydration; suppressing existing turns.", error);
-    seedHistory();
-    taskHistoryReady = true;
+    // Fail closed just like ping detection; never submit turns after uncertain hydration.
+    console.warn("Could not wait for ChatGPT task history hydration; task detection remains paused.", error);
+    taskHistoryReady = false;
   });
   initializePingHistory().catch(error => {
     // Fail closed: seed what is present rather than replaying historical pings.
