@@ -314,7 +314,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // A content script can only set this flag after the user opens the
         // Bridge in that exact tab. Reconcile a stale/missing storage entry
         // from that live tab signal before rejecting its inbox poll.
-        if (message.bridgeEnabled === true && Number.isInteger(senderTabId)) {
+        if (message.bridgeEnabled === true) {
           const saved = await chrome.storage.local.get("bridgeTabStates");
           const states = { ...(saved.bridgeTabStates || {}) };
           if (states[String(tabId)] !== true) {
