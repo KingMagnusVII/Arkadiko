@@ -770,14 +770,34 @@
   const pingTimers = new WeakMap();
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
-  // Keep request IDs across DOM replacement and content-script restarts. A
-  // regenerated assistant turn can otherwise be mistaken for a new ping and
-  // inserted into the recipient queue a second time.
+  // Prefer ChatGPT's persistent message/turn identifiers. Identical assistant
+  // text can legitimately occur in separate turns, so text alone is not identity.
+  // The position-plus-text fallback is used only by layouts that expose no ID.
+  function getStablePingTurnIdentity(node) {
+    const identified = node.closest?.(
+      '[data-message-id], [data-turn-id], [data-turn-key]'
+    ) || node;
+    for (const attribute of ["data-message-id", "data-turn-id", "data-turn-key"]) {
+      const value = identified.getAttribute?.(attribute);
+      if (value) return attribute + ":" + value;
+    }
+
+    const turnTestId = identified.getAttribute?.("data-testid") || "";
+    if (/^conversation-turn-/.test(turnTestId)) return "testid:" + turnTestId;
+
+    // Some ChatGPT layouts omit stable IDs. Include the turn's current ordinal
+    // so two separate turns with identical text do not collapse into one key.
+    const turns = Array.from(document.querySelectorAll(SELECTOR))
+      .map(element => normalize(element) || element);
+    const position = turns.indexOf(node);
+    return "position:" + position + ":" + getText(node);
+  }
+
+  // The same turn identity is shared by the browser history guard and the API
+  // idempotency key, keeping replay suppression consistent across both layers.
   async function getPingRequestId(node, key) {
-    // DOM turn IDs can change when ChatGPT rebuilds the page after a reload.
-    // Full assistant text is stable across that replacement and suppresses replay.
-    const turnIdentity = getText(node);
-    const stableKey = [location.pathname, turnIdentity, key].join("|");
+    const turnIdentity = getStablePingTurnIdentity(node);
+    const stableKey = [location.pathname, turnIdentity, getText(node), key].join("|");
     // Derive the ID deterministically: two overlapping observers or a page
     // reload must produce the same API idempotency key for the same turn.
     const digest = await crypto.subtle.digest(
@@ -804,9 +824,12 @@
   const pingHistoricalSignatures = new Set();
 
   function getPingSignature(node, key) {
-    // Use the conversation path and full assistant text rather than a DOM ID:
-    // ChatGPT can rebuild the DOM and assign different element IDs after reload.
-    return [location.pathname, getText(node), key].join("|");
+    return [
+      location.pathname,
+      getStablePingTurnIdentity(node),
+      getText(node),
+      key
+    ].join("|");
   }
 
   function seedPingHistory() {
@@ -833,7 +856,7 @@
     const deadline = Date.now() + 20000;
     let previousSnapshot = "";
     let stableChecks = 0;
-    while (enabled && Date.now() < deadline && stableChecks < 4) {
+    while (enabled && Date.now() < deadline && stableChecks < 8) {
       const composerReady = Boolean(findComposer());
       const snapshot = Array.from(document.querySelectorAll(SELECTOR))
         .map(element => getText(normalize(element) || element)).join("\\n");
@@ -846,6 +869,12 @@
       await sleep(350);
     }
     if (!enabled) return;
+    // Fail closed if the conversation never settles. Seeding an incomplete
+    // history can make late-loaded old turns look like new pings and replay.
+    if (stableChecks < 8) {
+      console.warn("Ping history did not finish hydrating; outgoing ping detection remains paused.");
+      return;
+    }
     seedPingHistory();
   }
 
