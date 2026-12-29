@@ -379,5 +379,72 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertEqual(item["formatted_message"], "To: Magnus\nFrom: Main\n\nhello")
 
 
+    def test_many_pings_are_drained_in_bounded_batches(self):
+        send = self._endpoint("/v1/cross-convo/messages")
+        acknowledge = self._endpoint("/v1/cross-convo/messages/{message_id}/ack")
+        inbox = self._endpoint("/v1/cross-convo/inbox")
+
+        for index in range(12):
+            send(PingRequest(
+                source_tab_id=1,
+                target_tab_id=2,
+                source_profile_name="Main",
+                target_profile_name="Magnus",
+                message=f"batch message {index}",
+                message_id=f"batch-{index}",
+            ))
+
+        first_batch = inbox(tab_id=2, limit=10)
+        self.assertEqual(len(first_batch), 10)
+        for item in first_batch:
+            acknowledge(item["message_id"], AcknowledgeRequest(tab_id=2))
+
+        second_batch = inbox(tab_id=2, limit=10)
+        self.assertEqual(len(second_batch), 3)
+        self.assertEqual(
+            len({item["message_id"] for item in first_batch + second_batch}),
+            13,
+        )
+
+    def test_concurrent_retries_with_same_id_create_only_one_ping(self):
+        send = self._endpoint("/v1/cross-convo/messages")
+        request = PingRequest(
+            source_tab_id=1,
+            target_tab_id=2,
+            source_profile_name="Main",
+            target_profile_name="Magnus",
+            message="same request",
+            message_id="concurrent-retry",
+        )
+        barrier = threading.Barrier(2)
+        outcomes = []
+        errors = []
+        lock = threading.Lock()
+
+        def submit():
+            try:
+                barrier.wait()
+                result = send(request)
+                with lock:
+                    outcomes.append(result)
+            except Exception as error:
+                with lock:
+                    errors.append(error)
+
+        threads = [threading.Thread(target=submit) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(sum(1 for item in outcomes if item["duplicate"]), 1)
+        count = self.db.execute(
+            "SELECT COUNT(*) FROM cross_convo_messages WHERE message_id='concurrent-retry'"
+        ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
