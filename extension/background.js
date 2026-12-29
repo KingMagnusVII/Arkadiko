@@ -311,6 +311,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!Number.isInteger(tabId) || tabId !== message.tabId) {
           throw new Error("The inbox request did not match the requesting ChatGPT tab.");
         }
+        // A content script can only set this flag after the user opens the
+        // Bridge in that exact tab. Reconcile a stale/missing storage entry
+        // from that live tab signal before rejecting its inbox poll.
+        if (message.bridgeEnabled === true && Number.isInteger(senderTabId)) {
+          const saved = await chrome.storage.local.get("bridgeTabStates");
+          const states = { ...(saved.bridgeTabStates || {}) };
+          if (states[String(tabId)] !== true) {
+            states[String(tabId)] = true;
+            await chrome.storage.local.set({ bridgeTabStates: states });
+          }
+        }
         if (!(await isBridgeEnabledForTab(tabId))) {
           throw new Error("Open the Bridge in this tab before using cross-chat pings.");
         }
