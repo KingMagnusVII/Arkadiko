@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from main import (
     TaskRequest,
@@ -66,6 +67,12 @@ class TabProfileTests(unittest.TestCase):
         self.assertEqual(request.profile_id, "default")
         self.assertEqual(request.profile_name, "Default")
         self.assertIsNone(request.tab_id)
+
+    def test_task_request_rejects_whitespace_only_profile_values(self):
+        for field, value in (("profile_id", "   "), ("profile_name", "  ")):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    TaskRequest(task="Run tests", **{field: value})
 
     def test_schema_migrates_existing_task_table(self):
         db = sqlite3.connect(":memory:")
