@@ -113,11 +113,15 @@
     }
     if (node.getAttribute("data-turn") === "assistant" ||
         node.matches('[data-testid^="conversation-turn-"],[data-turn-key]')) {
-      return node.querySelector(
+      // The agent-turn-start element is only a marker, not the assistant
+      // response body. Selecting it first can make getText() read an empty node
+      // and silently miss every task/ping in the actual rendered answer.
+      const response = node.querySelector(
         '[data-message-author-role="assistant"],[data-conversation-role="assistant"],' +
         '[data-content-search-unit-key$=":assistant"],[data-chatgpt-search-unit-key$=":assistant"],' +
-        '[data-chatgpt-agent-turn-start],[data-markdown-text-style="assistant-message"]'
-      ) || (node.getAttribute("data-turn") === "assistant" ? node : null);
+        '[data-markdown-text-style="assistant-message"]'
+      );
+      return response || (node.getAttribute("data-turn") === "assistant" ? node : null);
     }
     return node.querySelector?.(
       '[data-message-author-role="assistant"],[data-conversation-role="assistant"],' +
