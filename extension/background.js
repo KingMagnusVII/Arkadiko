@@ -498,13 +498,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!task) throw new Error("The tagged task was empty.");
       const tabId = sender.tab?.id;
       if (!Number.isInteger(tabId)) throw new Error("Could not identify the ChatGPT tab that sent this task.");
-      const profile = await getTabProfile(tabId);
-      const created = await apiRequest("/v1/tasks", {
-        method: "POST",
-        body: JSON.stringify({
-          task, profile_id: profile.id, profile_name: profile.name, tab_id: tabId
-        })
+      // Serialize task creation with Bridge open/close transitions. Without
+      // this check, a task detected just before Close could still be queued
+      // after the user had disarmed the tab.
+      const submission = await withTabOperation(tabId, async () => {
+        if (!(await isBridgeEnabledForTab(tabId))) {
+          throw new Error("Bridge closed before task submission; the task was not queued.");
+        }
+        const profile = await getTabProfile(tabId);
+        const created = await apiRequest("/v1/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            task, profile_id: profile.id, profile_name: profile.name, tab_id: tabId
+          })
+        });
+        return { profile, created };
       });
+      const { profile, created } = submission;
       const { bridgeProfileQueuedTasks = {} } = await chrome.storage.local.get("bridgeProfileQueuedTasks");
       await chrome.storage.local.set({
         bridgeLastTaskId: created.task_id,
