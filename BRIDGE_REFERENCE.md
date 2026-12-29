@@ -4,11 +4,11 @@ This document describes the current tab-profile implementation on the `main` bra
 
 ## 1. Architecture
 
-A new assistant message containing `<OpenClaw>...</OpenClaw>` is detected by the ChatGPT content script. The extension service worker identifies the sender's Chrome tab ID, resolves that tab's Bridge profile, submits the task and profile metadata to FastAPI, and polls the returned task ID. The report is saved under that profile and sent to the same originating tab.
+A new assistant message containing `$OpenClaw$...$/OpenClaw$` is detected by the ChatGPT content script. The extension service worker identifies the sender's Chrome tab ID, resolves that tab's Bridge profile, submits the task and profile metadata to FastAPI, and polls the returned task ID. The report is saved under that profile and sent to the same originating tab.
 
 ```text
 ChatGPT assistant turn
-  -> content.js extracts complete <OpenClaw> task
+  -> content.js extracts complete $OpenClaw$ task
   -> background.js receives sender.tab.id
   -> tabProfiles[tabId] resolves profile ID and display name
   -> POST /v1/tasks { task, profile_id, profile_name, tab_id }
@@ -52,7 +52,7 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 ## 3. Implemented features
 
 1. User-armed automatic task handoff from new assistant turns.
-2. Complete `<OpenClaw>...</OpenClaw>` block extraction.
+2. Complete `$OpenClaw$...$/OpenClaw$` block extraction.
 3. Automatic tab-profile creation and profile-name editing in the popup.
 4. Profile metadata attached to task submissions and SQLite records.
 5. Per-profile queued-task and completed-report storage in extension local storage.
