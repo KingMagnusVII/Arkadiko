@@ -2,7 +2,7 @@
 
 A local-first bridge that lets a user arm automatic, explicitly marked task handoffs from ChatGPT to OpenClaw running on Windows, then returns execution reports to the same conversation.
 
-> Status: early implementation (v0.4). The extension popup contains the Run/Stop controls; no controls are injected into the ChatGPT page. Automation is stopped by default. When the user opens the bridge, only complete assistant messages containing `<OpenClaw> ... </OpenClaw>` blocks are handed to the local agent.
+> Status: early implementation (v0.4). The extension popup contains the Run/Stop controls; no controls are injected into the ChatGPT page. Automation is stopped by default. When the user opens the bridge, only complete assistant messages containing `$OpenClaw$ ... $/OpenClaw$` blocks are handed to the local agent.
 ## Intended workflow
 
 1. ChatGPT helps prepare a task.
@@ -12,7 +12,7 @@ A local-first bridge that lets a user arm automatic, explicitly marked task hand
 5. The extension retrieves the task result using its task ID.
 6. You review the result and bring it back to ChatGPT. ChatGPT decides the next step; nothing runs automatically without another handoff.
 
-The extension is an explicitly armed relay, **not a native ChatGPT tool**. While open, it watches new assistant turns for complete `<OpenClaw> ... </OpenClaw>` blocks, sends only the text inside those tags to the local API, and returns the execution report to the same ChatGPT conversation. Ordinary assistant messages and messages that existed before the bridge was opened are ignored. Independently of whether the Bridge is armed, the content script also detects ChatGPT's visible **Context window full** panel and clicks the **New chat** button inside that panel to start a summarized conversation.
+The extension is an explicitly armed relay, **not a native ChatGPT tool**. While open, it watches new assistant turns for complete `$OpenClaw$ ... $/OpenClaw$` blocks, sends only the text inside those tags to the local API, and returns the execution report to the same ChatGPT conversation. Ordinary assistant messages and messages that existed before the bridge was opened are ignored. Independently of whether the Bridge is armed, the content script also detects ChatGPT's visible **Context window full** panel and clicks the **New chat** button inside that panel to start a summarized conversation.
 
 ## Showcase
 
@@ -150,7 +150,7 @@ Keep the API terminal running while using the browser extension. The API does no
 3. Choose **Load unpacked** and select this repository's `extension` folder.
 4. Open ChatGPT and click the extension icon.
 5. Enter the local API token, then choose **Open Bridge**.
-6. Ask ChatGPT for an explicitly tagged task. The complete contents of each `<OpenClaw> ... </OpenClaw>` block are queued and sent to OpenClaw. Choose **Close Bridge** to stop new handoffs.
+6. Ask ChatGPT for an explicitly tagged task. The complete contents of each `$OpenClaw$ ... $/OpenClaw$` block are queued and sent to OpenClaw. Choose **Close Bridge** to stop new handoffs.
 
 When open, the content script waits for assistant generation to finish and the message text to stabilize before extracting complete tags. The latest received task remains visible in the popup; completed execution reports are also shown there and returned to ChatGPT.
 
