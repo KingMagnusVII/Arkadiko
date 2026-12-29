@@ -129,6 +129,27 @@ def ensure_task_schema(db: sqlite3.Connection) -> None:
     )
     ensure_profile_schema(db)
 
+def recover_interrupted_tasks(db: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Fail ambiguous in-flight runs and return tasks that never started.
+
+    A queued task is safe to resume because no OpenClaw process was launched.
+    A running task has an unknown external side-effect outcome after an API
+    restart, so it is marked failed for inspection rather than replayed.
+    """
+    now = utc_now()
+    db.execute(
+        """UPDATE tasks
+           SET status='failed', completed_at=?,
+               error='Bridge API restarted while this task was running; its execution outcome is unknown. Verify before resubmitting.'
+           WHERE status='running'""",
+        (now,),
+    )
+    rows = db.execute(
+        """SELECT task_id, task FROM tasks
+           WHERE status='queued' ORDER BY created_at ASC"""
+    ).fetchall()
+    return [(row["task_id"], row["task"]) for row in rows]
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -137,6 +158,13 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     with db_connection() as db:
         ensure_task_schema(db)
         ensure_cross_convo_schema(db)
+        queued_tasks = recover_interrupted_tasks(db)
+
+    # Only tasks that were still queued are safe to resume automatically.
+    # Running tasks were marked failed above because replay could duplicate
+    # work that OpenClaw completed before the API process stopped.
+    for task_id, task_text in queued_tasks:
+        start_background_task(run_openclaw(task_id, task_text))
     yield
 
 
