@@ -774,14 +774,15 @@
   // text can legitimately occur in separate turns, so text alone is not identity.
   // The position-plus-text fallback is used only by layouts that expose no ID.
   function getStablePingTurnIdentity(node) {
-    const identified = node.closest?.(
-      '[data-message-id], [data-turn-id], [data-turn-key]'
-    ) || node;
+    // Check the normalized message first, then its wrappers. A wrapper's turn
+    // key must not hide a more precise message ID on the actual response node.
     for (const attribute of ["data-message-id", "data-turn-id", "data-turn-key"]) {
-      const value = identified.getAttribute?.(attribute);
+      const value = node.getAttribute?.(attribute) ||
+        node.closest?.("[" + attribute + "]")?.getAttribute(attribute);
       if (value) return attribute + ":" + value;
     }
 
+    const identified = node.closest?.('[data-testid^="conversation-turn-"]') || node;
     const turnTestId = identified.getAttribute?.("data-testid") || "";
     if (/^conversation-turn-/.test(turnTestId)) return "testid:" + turnTestId;
 
