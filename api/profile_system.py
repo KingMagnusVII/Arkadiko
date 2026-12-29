@@ -10,7 +10,7 @@ import sqlite3
 from typing import Any, Callable, ContextManager
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ProfileTaskFields(BaseModel):
@@ -19,6 +19,15 @@ class ProfileTaskFields(BaseModel):
     profile_id: str = Field(default="default", min_length=1, max_length=64)
     profile_name: str = Field(default="Default", min_length=1, max_length=80)
     tab_id: int | None = Field(default=None, ge=0)
+
+    @field_validator("profile_id", "profile_name")
+    @classmethod
+    def require_nonblank_profile_values(cls, value: str) -> str:
+        """Reject whitespace-only identifiers before they reach persistent storage."""
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Profile ID and profile name cannot be blank.")
+        return normalized
 
     def profile_metadata(self) -> tuple[str, str, int | None]:
         """Return normalized profile values for the task-ledger insert."""
