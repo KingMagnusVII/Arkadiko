@@ -3,3 +3,723 @@ You are the Orchestrator, your task is to delegate tasks to Ordis and Magnus eve
 Only send the next task after it has reported finishing the previous task for each agent, do not breach the boundary.
 If and only if it hasn't finished the previous task according to the plan due to a problem ask it to figure it out and finish it.
 You should never write code by urself or test. You should assign work according to the plan in a orderly sequence according to the plan.
+
+THE PLAN:
+
+# **Agents_Test — project pipeline plan**
+
+I’ve based the pipeline on your uploaded `PS_Track2.pdf`, which specifies a Smart Warehouse Slotting & Optimization Engine.
+
+The system needs to combine three data sources—order transactions, SKU physical metadata, and warehouse topology—then perform EDA, enforce physical and safety constraints, optimize SKU placement, simulate picking performance, and demonstrate measurable improvements over a baseline.
+
+I'll use **Ordis** and **Magnus** as the two implementation agents. Each step will have disjoint file ownership, with Ordis responsible for integration review and Magnus responsible for independent test creation and execution.
+
+## **1. Folder tree and ownership plan**
+
+The following is the proposed decomposition. Each numbered leaf folder is a separately assignable step. File names are the planned deliverables; they will initially remain uncreated.
+
+GitHub scaffold created and verified
+
+I created the folder structure in `KingMagnusVII/Agents_Test` on `main`. The folders are represented by `.gitkeep` placeholders, since GitHub does not track genuinely empty directories.
+
+The scaffold contains **8 pipeline stages, 23 workstream folders, and the additional&#x20;**`test_cases/`**&#x20;folder**.
+
+Repository: [Open Agents_Test on GitHub](https://github.com/KingMagnusVII/Agents_Test?utm_source=chatgpt.com)
+
+## **2. Detailed workstream and file ownership**
+
+Each workstream has exactly two planned implementation files: one owned by Ordis and one by Magnus. This makes the parallel work independent, while keeping each folder's responsibility narrow.
+
+| Step | Folder                                                | Ordis owns                                                     | Magnus owns                                                                   |
+| ---- | ----------------------------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| 1.1  | `01_data_acquisition/01_order_data_ingestion`         | `order_loader.py` — read transaction sources                   | `order_source_config.py` — source configuration and field mapping             |
+| 1.2  | `01_data_acquisition/02_sku_master_ingestion`         | `sku_loader.py` — ingest SKU metadata                          | `sku_attribute_mapper.py` — normalize physical and category attributes        |
+| 1.3  | `01_data_acquisition/03_warehouse_topology_ingestion` | `topology_loader.py` — ingest location records                 | `location_geometry.py` — normalize coordinates and location geometry          |
+| 2.1  | `02_data_quality/01_schema_validation`                | `schema_validator.py` — validate required fields and types     | `validation_report.py` — structured validation findings                       |
+| 2.2  | `02_data_quality/02_cleaning_normalization`           | `data_cleaner.py` — clean malformed and duplicate records      | `unit_normalizer.py` — standardize dimensions, weights and quantities         |
+| 3.1  | `03_exploratory_analysis/01_demand_velocity`          | `velocity_analyzer.py` — calculate SKU demand velocity         | `abc_classifier.py` — classify A/B/C demand tiers                             |
+| 3.2  | `03_exploratory_analysis/02_order_affinity`           | `basket_miner.py` — calculate item co-occurrence               | `affinity_matrix.py` — build SKU affinity relationships                       |
+| 3.3  | `03_exploratory_analysis/03_space_density`            | `volume_analyzer.py` — calculate SKU and location volume       | `capacity_profiler.py` — analyze utilization and capacity mismatch            |
+| 4.1  | `04_constraint_engine/01_spatial_capacity`            | `dimension_constraints.py` — enforce dimensional fit           | `spatial_validator.py` — validate location compatibility                      |
+| 4.2  | `04_constraint_engine/02_load_safety`                 | `weight_constraints.py` — enforce shelf and rack limits        | `load_validator.py` — calculate cumulative structural loads                   |
+| 4.3  | `04_constraint_engine/03_hazard_ergonomics`           | `hazard_constraints.py` — enforce category separation          | `ergonomic_validator.py` — enforce height and handling rules                  |
+| 5.1  | `05_optimization/01_demand_scoring`                   | `sku_priority.py` — calculate placement priority               | `zone_scoring.py` — score accessibility and dispatch proximity                |
+| 5.2  | `05_optimization/02_slot_assignment`                  | `assignment_optimizer.py` — assign SKUs to candidate locations | `assignment_validator.py` — validate proposed assignments against constraints |
+| 5.3  | `05_optimization/03_affinity_replenishment`           | `affinity_optimizer.py` — improve co-pick adjacency            | `replenishment_optimizer.py` — account for replenishment efficiency           |
+| 6.1  | `06_evaluation/01_baseline_layout`                    | `baseline_generator.py` — produce an initial/random layout     | `baseline_validator.py` — verify baseline assignment feasibility              |
+| 6.2  | `06_evaluation/02_pick_path_simulation`               | `path_simulator.py` — simulate picking routes                  | `travel_calculator.py` — calculate route distances and travel times           |
+| 6.3  | `06_evaluation/03_metrics_comparison`                 | `performance_metrics.py` — calculate efficiency metrics        | `comparison_report.py` — compare baseline and optimized results               |
+| 7.1  | `07_dashboard/01_api_backend`                         | `optimization_routes.py` — expose optimization endpoints       | `dashboard_schemas.py` — define request and response contracts                |
+| 7.2  | `07_dashboard/02_layout_visualization`                | `warehouse_layout.tsx` — render warehouse layout               | `layout_heatmap.tsx` — render demand and utilization heatmaps                 |
+| 7.3  | `07_dashboard/03_metrics_dashboard`                   | `metrics_panel.tsx` — display performance indicators           | `comparison_charts.tsx` — display baseline versus optimized charts            |
+| 8.1  | `08_delivery/01_pipeline_orchestration`               | `pipeline_runner.py` — coordinate pipeline execution           | `pipeline_state.py` — manage pipeline status and stage results                |
+| 8.2  | `08_delivery/02_documentation`                        | `architecture.md` — explain architecture and data flow         | `algorithm_notes.md` — document constraints, algorithms and trade-offs        |
+
+**Important:** These are planned filenames, not files already created. Only the directory placeholders have been committed.
+
+## **3. Tree diagram**
+
+The complete ownership tree is:
+
+```plaintext
+Agents_Test/
+│
+├── 01_data_acquisition/
+│   ├── 01_order_data_ingestion/
+│   │   ├── order_loader.py [Ordis]
+│   │   └── order_source_config.py [Magnus]
+│   ├── 02_sku_master_ingestion/
+│   │   ├── sku_loader.py [Ordis]
+│   │   └── sku_attribute_mapper.py [Magnus]
+│   └── 03_warehouse_topology_ingestion/
+│       ├── topology_loader.py [Ordis]
+│       └── location_geometry.py [Magnus]
+│
+├── 02_data_quality/
+│   ├── 01_schema_validation/
+│   │   ├── schema_validator.py [Ordis]
+│   │   └── validation_report.py [Magnus]
+│   └── 02_cleaning_normalization/
+│       ├── data_cleaner.py [Ordis]
+│       └── unit_normalizer.py [Magnus]
+│
+├── 03_exploratory_analysis/
+│   ├── 01_demand_velocity/
+│   │   ├── velocity_analyzer.py [Ordis]
+│   │   └── abc_classifier.py [Magnus]
+│   ├── 02_order_affinity/
+│   │   ├── basket_miner.py [Ordis]
+│   │   └── affinity_matrix.py [Magnus]
+│   └── 03_space_density/
+│       ├── volume_analyzer.py [Ordis]
+│       └── capacity_profiler.py [Magnus]
+│
+├── 04_constraint_engine/
+│   ├── 01_spatial_capacity/
+│   │   ├── dimension_constraints.py [Ordis]
+│   │   └── spatial_validator.py [Magnus]
+│   ├── 02_load_safety/
+│   │   ├── weight_constraints.py [Ordis]
+│   │   └── load_validator.py [Magnus]
+│   └── 03_hazard_ergonomics/
+│       ├── hazard_constraints.py [Ordis]
+│       └── ergonomic_validator.py [Magnus]
+│
+├── 05_optimization/
+│   ├── 01_demand_scoring/
+│   │   ├── sku_priority.py [Ordis]
+│   │   └── zone_scoring.py [Magnus]
+│   ├── 02_slot_assignment/
+│   │   ├── assignment_optimizer.py [Ordis]
+│   │   └── assignment_validator.py [Magnus]
+│   └── 03_affinity_replenishment/
+│       ├── affinity_optimizer.py [Ordis]
+│       └── replenishment_optimizer.py [Magnus]
+│
+├── 06_evaluation/
+│   ├── 01_baseline_layout/
+│   │   ├── baseline_generator.py [Ordis]
+│   │   └── baseline_validator.py [Magnus]
+│   ├── 02_pick_path_simulation/
+│   │   ├── path_simulator.py [Ordis]
+│   │   └── travel_calculator.py [Magnus]
+│   └── 03_metrics_comparison/
+│       ├── performance_metrics.py [Ordis]
+│       └── comparison_report.py [Magnus]
+│
+├── 07_dashboard/
+│   ├── 01_api_backend/
+│   │   ├── optimization_routes.py [Ordis]
+│   │   └── dashboard_schemas.py [Magnus]
+│   ├── 02_layout_visualization/
+│   │   ├── warehouse_layout.tsx [Ordis]
+│   │   └── layout_heatmap.tsx [Magnus]
+│   └── 03_metrics_dashboard/
+│       ├── metrics_panel.tsx [Ordis]
+│       └── comparison_charts.tsx [Magnus]
+│
+├── 08_delivery/
+│   ├── 01_pipeline_orchestration/
+│   │   ├── pipeline_runner.py [Ordis]
+│   │   └── pipeline_state.py [Magnus]
+│   └── 02_documentation/
+│       ├── architecture.md [Ordis]
+│       └── algorithm_notes.md [Magnus]
+│
+└── test_cases/
+```
+
+## **4. Agent prompts — Phase 1: implementation**
+
+The following are the individual implementation assignments. Send both agents their own prompt for the same step. They may work simultaneously.
+
+Each agent must create only its assigned file in that step's folder.
+
+### **Step 1.1 — Order data ingestion**
+
+**Ordis prompt**
+
+```plaintext
+Create only:
+order_loader.py — Load order transaction datasets and expose a consistent order-record interface.
+
+Work only inside:
+01_data_acquisition/01_order_data_ingestion/
+
+Do not create, edit, or delete any other file.
+```
+
+**Magnus prompt**
+
+```plaintext
+Create only:
+order_source_config.py — Define source configuration, source-specific field mappings, and supported order input formats.
+
+Work only inside:
+01_data_acquisition/01_order_data_ingestion/
+
+Do not create, edit, or delete any other file.
+```
+
+### **Step 1.2 — SKU master ingestion**
+
+**Ordis**
+
+```plaintext
+Create sku_loader.py — Load SKU master data and expose consistent SKU records.
+
+Folder: 01_data_acquisition/02_sku_master_ingestion/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create sku_attribute_mapper.py — Map and normalize SKU dimensions, weight, category, hazard class, and handling attributes.
+
+Folder: 01_data_acquisition/02_sku_master_ingestion/
+Only create or edit your assigned file.
+```
+
+### **Step 1.3 — Warehouse topology ingestion**
+
+**Ordis**
+
+```plaintext
+Create topology_loader.py — Load warehouse locations, racks, bays, shelves, capacities, and dispatch distances.
+
+Folder: 01_data_acquisition/03_warehouse_topology_ingestion/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create location_geometry.py — Normalize warehouse coordinates, location geometry, and spatial relationships.
+
+Folder: 01_data_acquisition/03_warehouse_topology_ingestion/
+Only create or edit your assigned file.
+```
+
+### **Step 2.1 — Schema validation**
+
+**Ordis**
+
+```plaintext
+Create schema_validator.py — Validate required fields, data types, missing values, and input schemas.
+
+Folder: 02_data_quality/01_schema_validation/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create validation_report.py — Convert validation outcomes into structured error, warning, and success reports.
+
+Folder: 02_data_quality/01_schema_validation/
+Only create or edit your assigned file.
+```
+
+### **Step 2.2 — Cleaning and normalization**
+
+**Ordis**
+
+```plaintext
+Create data_cleaner.py — Handle duplicates, invalid records, missing values, and malformed data.
+
+Folder: 02_data_quality/02_cleaning_normalization/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create unit_normalizer.py — Standardize dimensions, weights, quantities, and measurement units.
+
+Folder: 02_data_quality/02_cleaning_normalization/
+Only create or edit your assigned file.
+```
+
+### **Step 3.1 — Demand velocity**
+
+**Ordis**
+
+```plaintext
+Create velocity_analyzer.py — Calculate SKU demand frequency, quantities, and velocity from historical transactions.
+
+Folder: 03_exploratory_analysis/01_demand_velocity/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create abc_classifier.py — Perform Pareto-based ABC classification and return SKU demand tiers.
+
+Folder: 03_exploratory_analysis/01_demand_velocity/
+Only create or edit your assigned file.
+```
+
+### **Step 3.2 — Order affinity**
+
+**Ordis**
+
+```plaintext
+Create basket_miner.py — Mine transactions for frequently co-occurring SKU pairs and groups.
+
+Folder: 03_exploratory_analysis/02_order_affinity/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create affinity_matrix.py — Transform co-occurrence results into a structured SKU affinity matrix.
+
+Folder: 03_exploratory_analysis/02_order_affinity/
+Only create or edit your assigned file.
+```
+
+### **Step 3.3 — Space density**
+
+**Ordis**
+
+```plaintext
+Create volume_analyzer.py — Calculate SKU volumes and analyze the relationship between product dimensions and storage volume.
+
+Folder: 03_exploratory_analysis/03_space_density/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create capacity_profiler.py — Analyze warehouse utilization, unused capacity, and SKU-to-bin capacity mismatches.
+
+Folder: 03_exploratory_analysis/03_space_density/
+Only create or edit your assigned file.
+```
+
+### **Step 4.1 — Spatial capacity constraints**
+
+**Ordis**
+
+```plaintext
+Create dimension_constraints.py — Define dimensional and volumetric placement constraints.
+
+Folder: 04_constraint_engine/01_spatial_capacity/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create spatial_validator.py — Validate whether proposed SKU-location assignments satisfy spatial constraints.
+
+Folder: 04_constraint_engine/01_spatial_capacity/
+Only create or edit your assigned file.
+```
+
+### **Step 4.2 — Load safety constraints**
+
+**Ordis**
+
+```plaintext
+Create weight_constraints.py — Define shelf-level and rack-level structural load limits.
+
+Folder: 04_constraint_engine/02_load_safety/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create load_validator.py — Calculate cumulative assigned weight and detect load-limit violations.
+
+Folder: 04_constraint_engine/02_load_safety/
+Only create or edit your assigned file.
+```
+
+### **Step 4.3 — Hazard and ergonomics constraints**
+
+**Ordis**
+
+```plaintext
+Create hazard_constraints.py — Define category compatibility and hazardous-material separation rules.
+
+Folder: 04_constraint_engine/03_hazard_ergonomics/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create ergonomic_validator.py — Validate shelf height, heavy-item placement, golden-zone accessibility, and handling requirements.
+
+Folder: 04_constraint_engine/03_hazard_ergonomics/
+Only create or edit your assigned file.
+```
+
+### **Step 5.1 — Demand scoring**
+
+**Ordis**
+
+```plaintext
+Create sku_priority.py — Calculate SKU placement priority using demand velocity and ABC classification.
+
+Folder: 05_optimization/01_demand_scoring/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create zone_scoring.py — Score warehouse zones according to accessibility, dispatch proximity, and suitability.
+
+Folder: 05_optimization/01_demand_scoring/
+Only create or edit your assigned file.
+```
+
+### **Step 5.2 — Slot assignment**
+
+**Ordis**
+
+```plaintext
+Create assignment_optimizer.py — Generate SKU-to-location assignments using placement scores and available capacity.
+
+Folder: 05_optimization/02_slot_assignment/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create assignment_validator.py — Validate completed assignments against the constraint engine and detect unassigned SKUs.
+
+Folder: 05_optimization/02_slot_assignment/
+Only create or edit your assigned file.
+```
+
+### **Step 5.3 — Affinity and replenishment**
+
+**Ordis**
+
+```plaintext
+Create affinity_optimizer.py — Improve SKU placement using order affinity and co-picking relationships.
+
+Folder: 05_optimization/03_affinity_replenishment/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create replenishment_optimizer.py — Evaluate replenishment efficiency and improve placement decisions accordingly.
+
+Folder: 05_optimization/03_affinity_replenishment/
+Only create or edit your assigned file.
+```
+
+### **Step 6.1 — Baseline layout**
+
+**Ordis**
+
+```plaintext
+Create baseline_generator.py — Generate a random or initial warehouse SKU layout for comparative evaluation.
+
+Folder: 06_evaluation/01_baseline_layout/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create baseline_validator.py — Verify baseline layout integrity, completeness, and constraint compliance.
+
+Folder: 06_evaluation/01_baseline_layout/
+Only create or edit your assigned file.
+```
+
+### **Step 6.2 — Pick-path simulation**
+
+**Ordis**
+
+```plaintext
+Create path_simulator.py — Simulate order picking routes using warehouse topology and SKU locations.
+
+Folder: 06_evaluation/02_pick_path_simulation/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create travel_calculator.py — Calculate route distance and estimated travel time from warehouse coordinates and movement assumptions.
+
+Folder: 06_evaluation/02_pick_path_simulation/
+Only create or edit your assigned file.
+```
+
+### **Step 6.3 — Metrics comparison**
+
+**Ordis**
+
+```plaintext
+Create performance_metrics.py — Calculate travel distance, estimated picking time, cube utilization, and safety compliance metrics.
+
+Folder: 06_evaluation/03_metrics_comparison/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create comparison_report.py — Compare baseline and optimized metrics and generate a structured performance report.
+
+Folder: 06_evaluation/03_metrics_comparison/
+Only create or edit your assigned file.
+```
+
+### **Step 7.1 — API backend**
+
+**Ordis**
+
+```plaintext
+Create optimization_routes.py — Expose endpoints for running optimization and retrieving assignment results.
+
+Folder: 07_dashboard/01_api_backend/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create dashboard_schemas.py — Define API request and response schemas for warehouse data, optimization results, and metrics.
+
+Folder: 07_dashboard/01_api_backend/
+Only create or edit your assigned file.
+```
+
+### **Step 7.2 — Layout visualization**
+
+**Ordis**
+
+```plaintext
+Create warehouse_layout.tsx — Render the warehouse's spatial layout, including aisles, racks, bays, and shelf locations.
+
+Folder: 07_dashboard/02_layout_visualization/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create layout_heatmap.tsx — Render warehouse demand and capacity utilization heatmaps.
+
+Folder: 07_dashboard/02_layout_visualization/
+Only create or edit your assigned file.
+```
+
+### **Step 7.3 — Metrics dashboard**
+
+**Ordis**
+
+```plaintext
+Create metrics_panel.tsx — Display key optimization performance indicators.
+
+Folder: 07_dashboard/03_metrics_dashboard/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create comparison_charts.tsx — Display baseline versus optimized performance using charts.
+
+Folder: 07_dashboard/03_metrics_dashboard/
+Only create or edit your assigned file.
+```
+
+### **Step 8.1 — Pipeline orchestration**
+
+**Ordis**
+
+```plaintext
+Create pipeline_runner.py — Coordinate pipeline stages, execution order, and data handoffs.
+
+Folder: 08_delivery/01_pipeline_orchestration/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create pipeline_state.py — Track pipeline execution status, stage outputs, errors, and completion state.
+
+Folder: 08_delivery/01_pipeline_orchestration/
+Only create or edit your assigned file.
+```
+
+### **Step 8.2 — Documentation**
+
+**Ordis**
+
+```plaintext
+Create architecture.md — Document system architecture, modules, interfaces, and end-to-end data flow.
+
+Folder: 08_delivery/02_documentation/
+Only create or edit your assigned file.
+```
+
+**Magnus**
+
+```plaintext
+Create algorithm_notes.md — Document optimization algorithms, constraint handling, complexity, EDA findings, and trade-offs.
+
+Folder: 08_delivery/02_documentation/
+Only create or edit your assigned file.
+```
+
+## **5. Phase 2 — Review and testing prompts**
+
+These are the second-phase prompts. Use them after both agents finish their implementation files for a particular step.
+
+### **Ordis — Phase 2 code review**
+
+You are Ordis, acting as the integration reviewer for this workstream.
+
+Review the entire assigned step folder in the Agents_Test repository.
+
+Your responsibilities:
+
+1. Read every file in the folder.
+2. Review both implementation files independently.
+3. Check whether their interfaces, data structures, naming, and assumptions are compatible.
+4. Verify that the two files together accomplish the complete responsibility of this step.
+5. Look for missing functionality, edge cases, logical errors, incorrect assumptions, and integration bugs.
+6. Check that outputs from one file can be consumed correctly by the other.
+7. Check compatibility with the preceding and following pipeline stages.
+8. Execute relevant checks where possible.
+9. Fix problems in the implementation files when necessary.
+
+Restrictions:
+
+- You may edit only files inside this workstream's folder.
+- Do not edit test_cases.
+- Do not edit another workstream's files.
+- Do not silently change public interfaces without checking compatibility.
+
+At the end, report:
+
+- Files reviewed.
+- Issues found.
+- Changes made.
+- Tests/checks executed.
+- Whether the two files integrate successfully.
+- Remaining known issues.
+
+Do not declare the step complete if important integration problems remain.
+
+### **Magnus — Phase 2 independent testing**
+
+You are Magnus, acting as an independent QA and testing agent.
+
+Your responsibility is to test the implementation of this workstream.
+
+First, read every implementation file inside the assigned workstream folder. Understand its expected inputs, outputs, assumptions, and interaction with the other file.
+
+Then:
+
+1. Identify normal operating cases.
+2. Identify boundary conditions.
+3. Identify invalid inputs.
+4. Identify missing-data cases.
+5. Identify edge cases and failure scenarios.
+6. Identify integration cases involving both implementation files.
+7. Create meaningful automated test cases under:
+
+test_cases/[WORKSTREAM_NAME]/
+
+8. Use clear, descriptive test filenames.
+9. Include expected results and assertions.
+10. Execute the tests by asking OpenClaw to run them in the project environment.
+11. Inspect the execution results and report failures.
+
+STRICT RESTRICTIONS:
+
+- You are not allowed to modify any implementation code.
+- You must never edit the assigned workstream folder during this phase.
+- You may create, edit, and organize files only inside test_cases/.
+- If you discover a code defect, report it to Ordis instead of fixing it.
+- Do not claim tests passed unless they were actually executed.
+
+At the end, report:
+
+- Test files created.
+- Scenarios covered.
+- Commands executed through OpenClaw.
+- Number of passed and failed tests.
+- Bugs discovered.
+- Recommendations for Ordis.
+
+Remain an independent tester.
+
+## **6. Important integration rules**
+
+There is one architectural issue worth addressing before the agents begin: two files in a folder can be individually correct but incompatible with one another.
+
+I recommend these rules for every workstream:
+
+1. **Define interfaces first.** Both agents agree on expected inputs, outputs, field names, and error behavior before implementation.
+2. **No shared file ownership.** Ordis and Magnus never edit each other's implementation files.
+3. **One folder, one responsibility.** A workstream must not take over another workstream's responsibilities.
+4. **No hidden dependencies.** Any dependency on another stage must be explicitly documented.
+5. **Review before testing.** Ordis performs integration review; Magnus independently tests the resulting implementation.
+6. **No false completion.** A step is complete only after review and test execution.
+
+I would also establish a common data contract before implementation: order records, SKU records, location records, demand scores, assignments, and evaluation metrics must have consistent field names and units across the pipeline.
+
+## **7. Recommended execution order**
+
+**Parallel execution within each step**
+
+Ordis
+
+Magnus
+
+Implementation file A
+
+Implementation file B
+
+**Ordis — Integration review**
+
+**Magnus — Independent test creation and OpenClaw execution**
+
+**Step approved → Next step begins**
+
+I recommend executing the workstreams in pipeline order, with parallel work between agents inside each step. Once a step is approved, its interfaces become stable dependencies for the next one.
+
+**One final recommendation:** Don't start all 23 workstreams simultaneously. Start with the three ingestion steps, then validate the data contracts before moving into analysis. This will prevent downstream agents from building against incompatible assumptions.
+
+The plan now gives us 23 assignable workstreams, 46 implementation files, two-phase review/testing for each workstream, and a shared test directory.
