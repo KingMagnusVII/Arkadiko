@@ -139,7 +139,7 @@ Classes and functions:
 - `task_record(row)`: converts a SQLite row to a JSON-compatible dictionary.
 - `extract_agent_output(raw_stdout)`: extracts final/payload text and structured errors from CLI JSON; preserves plain text.
 - `run_openclaw(task_id, task)`: updates task lifecycle fields, launches the configured OpenClaw CLI, captures output and records success/failure.
-- `startup()`: creates or migrates the task table before requests are accepted.
+- `startup()`: creates or migrates the task table, resumes tasks that were still queued (they had not started), and marks tasks that were running at restart as failed with an explicit unknown-outcome warning. Running tasks are not replayed automatically because they may already have caused external side effects.
 - `health()`: unauthenticated liveness response; does not test OpenClaw connectivity.
 - `get_profile_context(profile_name)`: returns the matching UTF-8 context file from the repository-root `context_injection/` directory; validates the profile name and confines resolved paths to that directory.
 - `insert_task_record(...)` / `update_task_record(...)`: keep SQLite writes in worker threads when called from async task execution.
@@ -246,7 +246,7 @@ The API considers a task successful when the CLI exit code is zero and the parse
 
 1. Conversation-level routing: only the originating tab ID is captured; navigation or account switching within that tab can change the destination conversation.
 2. Browser tab lifecycle: profile mapping is keyed by Chrome tab ID and is not a permanent account identity.
-3. Crash recovery: interrupted in-process tasks are not automatically resumed or marked failed at startup.
+3. Running-task crash recovery is conservative: a task that was running during an API restart is marked failed with an unknown-outcome warning and must be checked before resubmission. Tasks still queued are resumed automatically.
 4. Concurrent report storage uses extension-local profile maps; the task ledger in SQLite remains the durable source of task history.
 5. No independently measured workspace file-diff reporting.
 6. No OS-level workspace sandbox, task cancellation or rate limiting.
