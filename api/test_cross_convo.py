@@ -380,6 +380,7 @@ class CrossConvoReservationTests(unittest.TestCase):
 
 
     def test_many_pings_are_drained_in_bounded_batches(self):
+        self.db.commit()
         send = self._endpoint("/v1/cross-convo/messages")
         acknowledge = self._endpoint("/v1/cross-convo/messages/{message_id}/ack")
         inbox = self._endpoint("/v1/cross-convo/inbox")
@@ -407,6 +408,7 @@ class CrossConvoReservationTests(unittest.TestCase):
         )
 
     def test_concurrent_retries_with_same_id_create_only_one_ping(self):
+        self.db.commit()
         send = self._endpoint("/v1/cross-convo/messages")
         request = PingRequest(
             source_tab_id=1,
