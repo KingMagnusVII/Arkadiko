@@ -86,6 +86,9 @@
   let resolveStateReady;
   const stateReadyPromise = new Promise(resolve => { resolveStateReady = resolve; });
   const historicalNodes = new WeakSet();
+  // Mirror ping detection's content-level history guard as well as its node guard.
+  // This catches DOM node replacement/re-rendering of an already-visible turn.
+  const taskHistoricalSignatures = new Set();
   const timers = new WeakMap();
   const processingNodes = new WeakSet();
   const processedTasks = new WeakMap();
@@ -202,7 +205,13 @@
   function seedHistory() {
     for (const element of document.querySelectorAll(SELECTOR)) {
       const node = normalize(element);
-      if (node && isAssistant(node, element)) historicalNodes.add(node);
+      if (!node || !isAssistant(node, element)) continue;
+      historicalNodes.add(node);
+      const turnText = getText(node);
+      extractTasks(turnText).forEach((task, index) => {
+        const key = JSON.stringify([index, task]);
+        taskHistoricalSignatures.add(getTaskSignature(node, key, turnText));
+      });
     }
   }
 
@@ -709,15 +718,16 @@
         const tasks = extractTasks(completeText);
         if (!tasks.length) return;
 
-        // Use the same stable turn identity as ping detection. Persist a deterministic
-        // signature before dispatch so reloads/overlapping observers cannot submit it twice.
+        // Use ping detection's turn identity and content-signature history guard.
+        // A replacement DOM node must not make an old tagged turn look new.
         const turnIdentity = getStablePingTurnIdentity(captureNode);
         const processed = processedTasks.get(captureNode) || new Set();
         for (let index = 0; index < tasks.length; index += 1) {
           const task = tasks[index];
           const taskKey = JSON.stringify([index, task]);
-          if (processed.has(taskKey)) continue;
-          const signature = [location.pathname, turnIdentity, completeText, taskKey].join("|");
+          const signature = getTaskSignature(captureNode, taskKey, completeText);
+          if (processed.has(taskKey) || taskHistoricalSignatures.has(signature)) continue;
+          if (!stateReady || !enabled || generationActive()) break;
           const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signature));
           const requestId = Array.from(new Uint8Array(digest).slice(0, 16))
             .map(value => value.toString(16).padStart(2, "0")).join("");
@@ -742,7 +752,12 @@
             bridgeLastResult: null,
             bridgeLastStatus: { message: "Detected $OpenClaw$ task marker. Sending to local OpenClaw.", kind: "queued" }
           });
+          // Record the signature once persisted as pending. Ambiguous transport
+          // failures must not trigger a second submission from a replacement node.
+          taskHistoricalSignatures.add(signature);
           try {
+            // Re-check the session immediately before dispatch, just as ping does.
+            if (!stateReady || !enabled) throw new Error("Bridge closed before task submission.");
             // Context files apply only to addressed pings; task handoffs stay unchanged.
             const response = await chrome.runtime.sendMessage({
               type: "openclaw-bridge-submit-task", task
@@ -823,6 +838,12 @@
       .map(element => normalize(element) || element);
     const position = turns.indexOf(node);
     return "position:" + position + ":" + getText(node);
+  }
+
+  // Tasks and pings use different marker formats, but share the same stable
+  // turn identity and immutable text snapshot for history/deduplication.
+  function getTaskSignature(node, key, turnText = getText(node)) {
+    return [location.pathname, getStablePingTurnIdentity(node), turnText, key].join("|");
   }
 
   // The same turn identity is shared by the browser history guard and the API
