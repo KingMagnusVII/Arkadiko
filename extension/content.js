@@ -796,9 +796,9 @@
 
   // The same turn identity is shared by the browser history guard and the API
   // idempotency key, keeping replay suppression consistent across both layers.
-  async function getPingRequestId(node, key) {
+  async function getPingRequestId(node, key, turnText = getText(node)) {
     const turnIdentity = getStablePingTurnIdentity(node);
-    const stableKey = [location.pathname, turnIdentity, getText(node), key].join("|");
+    const stableKey = [location.pathname, turnIdentity, turnText, key].join("|");
     // Derive the ID deterministically: two overlapping observers or a page
     // reload must produce the same API idempotency key for the same turn.
     const digest = await crypto.subtle.digest(
@@ -824,11 +824,11 @@
 
   const pingHistoricalSignatures = new Set();
 
-  function getPingSignature(node, key) {
+  function getPingSignature(node, key, turnText = getText(node)) {
     return [
       location.pathname,
       getStablePingTurnIdentity(node),
-      getText(node),
+      turnText,
       key
     ].join("|");
   }
@@ -904,15 +904,19 @@
           }
         }
         if (!stateReady || !enabled || generationActive()) return;
-        const pings = extractPings(getText(node));
+        // Derive every key in this batch from one immutable text snapshot.
+        // Otherwise a late DOM mutation between signature and hash creation
+        // could produce two IDs for what the user sees as the same ping.
+        const turnText = getText(node);
+        const pings = extractPings(turnText);
         const processed = pingProcessed.get(node) || new Set();
         for (let index = 0; index < pings.length; index += 1) {
           const ping = pings[index];
           const key = JSON.stringify([index, ping.targetName, ping.message]);
-          const signature = getPingSignature(node, key);
+          const signature = getPingSignature(node, key, turnText);
           if (processed.has(key) || pingHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
-          const requestId = await getPingRequestId(node, key);
+          const requestId = await getPingRequestId(node, key, turnText);
           // The Bridge may have been closed while the request ID was computed.
           if (!stateReady || !enabled) break;
           const result = await chrome.runtime.sendMessage({
