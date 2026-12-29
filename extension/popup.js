@@ -29,7 +29,7 @@ function paintBridgeOpen(open) {
   openButton.disabled = open;
   closeButton.disabled = !open;
   taskMeta.textContent = open
-    ? "Bridge open · waiting for a complete <OpenClaw> task."
+    ? "Bridge open · waiting for a complete $OpenClaw$ task."
     : "Bridge closed · new tagged tasks will not be sent.";
 }
 
