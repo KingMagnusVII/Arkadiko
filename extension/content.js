@@ -577,13 +577,16 @@
       if (!identity?.ok || !Number.isInteger(identity.tabId)) return;
       const inboxResult = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-get-ping-inbox",
-        tabId: identity.tabId
+        tabId: identity.tabId,
+        bridgeEnabled: enabled
       });
       if (!inboxResult?.ok) {
         throw new Error(inboxResult?.error || "The extension could not retrieve this tab's inbox.");
       }
       const uncertainResult = await chrome.runtime.sendMessage({
-        type: "openclaw-bridge-get-uncertain-pings", tabId: identity.tabId
+        type: "openclaw-bridge-get-uncertain-pings",
+        tabId: identity.tabId,
+        bridgeEnabled: enabled
       });
       if (uncertainResult?.ok) {
         for (const item of uncertainResult.messages || []) {
