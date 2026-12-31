@@ -228,12 +228,11 @@
   async function setEnabled(next) {
     if (!stateReady) await stateReadyPromise;
     enabled = next === true;
+    // Never scan turns until both task and ping history have hydrated.
+    taskHistoryReady = false;
+    pingHistoryReady = false;
     if (enabled) {
-      // Treat everything already visible at the moment of opening as history.
-      // Only responses created after opening may be inspected for automation.
-      seedHistory();
-      seedPingHistory();
-      taskHistoryReady = true;
+      await prepareHistoryForOpen();
       handleContextWindowFull();
     }
     const stateResult = await chrome.runtime.sendMessage({ type: "openclaw-bridge-set-tab-state", enabled });
@@ -700,16 +699,16 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.bridgeTabStates && stateReady) {
-      chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" }).then(saved => {
+      chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" }).then(async saved => {
         enabled = saved?.ok === true && saved.enabled === true;
-      if (enabled) {
-        seedHistory();
-        seedPingHistory();
-        taskHistoryReady = true;
-        handleContextWindowFull();
-      } else {
-        contextFullClickInProgress = false;
-      }
+        taskHistoryReady = false;
+        pingHistoryReady = false;
+        if (enabled) {
+          await prepareHistoryForOpen();
+          handleContextWindowFull();
+        } else {
+          contextFullClickInProgress = false;
+        }
       }).catch(error => reportStatus("Could not refresh this tab's bridge state: " + error.message, "error"));
     }
   });
@@ -981,6 +980,12 @@
     seedPingHistory();
   }
 
+  // Reuse the same hydration gate whenever the Bridge is opened or re-enabled.
+  // A partial history snapshot must never make restored turns eligible for replay.
+  async function prepareHistoryForOpen() {
+    await Promise.all([initializeTaskHistory(), initializePingHistory()]);
+  }
+
   function schedulePings(element) {
     const node = normalize(element);
     if (!pingHistoryReady || !stateReady || !enabled || !node || !isAssistant(node, element) ||
@@ -1101,8 +1106,9 @@
     taskHistoryReady = false;
   });
   initializePingHistory().catch(error => {
-    // Fail closed: seed what is present rather than replaying historical pings.
-    console.warn("Could not wait for ChatGPT history hydration; suppressing existing turns.", error);
-    seedPingHistory();
+    // Keep detection disabled if hydration fails; a partial seed could replay
+    // older pings when ChatGPT finishes restoring the conversation later.
+    pingHistoryReady = false;
+    console.warn("Could not wait for ChatGPT history hydration; ping detection remains paused.", error);
   });
 })();
