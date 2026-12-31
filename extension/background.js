@@ -193,9 +193,15 @@ function withTabOperation(tabId, operation) {
 // Closing a Bridge must wait for submissions that already passed their
 // final open-state check. Otherwise queue cleanup could run first and a ping
 // POST could recreate the row immediately after it was deleted.
-function waitForActivePingSubmissions(tabId) {
+async function waitForActivePingSubmissions(tabId, timeoutMs = 5000) {
   const active = activePingSubmissions.get(tabId);
-  return active?.size ? Promise.all(Array.from(active.values(), item => item.promise)).then(() => undefined) : Promise.resolve();
+  if (!active?.size) return true;
+  // A closed or suspended tab may never send its end notification. Bound the
+  // wait and persist cleanup intent instead of blocking Bridge shutdown forever.
+  return Promise.race([
+    Promise.all(Array.from(active.values(), item => item.promise)).then(() => true),
+    new Promise(resolve => setTimeout(() => resolve(false), timeoutMs))
+  ]);
 }
 
 // Acquire both tab locks in numeric order so simultaneous cross-pings cannot deadlock.
@@ -270,9 +276,20 @@ async function setBridgeState(tabId, enabled) {
     let clearedPingCount = 0;
     let queueClearError = null;
     if (!enabled) {
-      await waitForActivePingSubmissions(tabId);
-      try { clearedPingCount = await clearTabPingQueue(tabId); }
-      catch (error) { queueClearError = error.message; }
+      const submissionsFinished = await waitForActivePingSubmissions(tabId);
+      if (!submissionsFinished) {
+        const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
+        await chrome.storage.local.set({
+          bridgePendingQueueCleanup: {
+            ...(pending.bridgePendingQueueCleanup || {}),
+            [String(tabId)]: true
+          }
+        });
+        queueClearError = "A ping submission did not finish before shutdown. Queue cleanup is saved and will retry when the submission ends or the extension restarts.";
+      } else {
+        try { clearedPingCount = await clearTabPingQueue(tabId); }
+        catch (error) { queueClearError = error.message; }
+      }
     }
     return { enabled, clearedPingCount, queueClearError };
   });
@@ -494,6 +511,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (entry) { active.delete(messageId); entry.resolve(); }
         if (active && !active.size) activePingSubmissions.delete(tabId);
         sendResponse({ ok: true });
+        // A close operation may have timed out while waiting for this message.
+        // Finish its persisted queue cleanup now that no submission is active.
+        retryPendingQueueCleanups(tabId).catch(error =>
+          console.warn("Deferred ping queue cleanup failed", tabId, error)
+        );
         return;
       }
       try {
