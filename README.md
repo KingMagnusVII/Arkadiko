@@ -195,9 +195,9 @@ A new assistant response can request a separate local terminal with the explicit
 $exec$python hello.py$/exec$
 ```
 
-The content script detects only new assistant turns while the Bridge is open. The browser asks for confirmation for each command before sending it to the authenticated loopback API. Accepted commands open a separate PowerShell window and do not go through OpenClaw.
+The content script detects only new assistant turns while the Bridge is open. Commands are sent automatically to the authenticated loopback API without a browser confirmation prompt. Accepted commands open a separate PowerShell window and do not go through OpenClaw.
 
-Python execution is limited to a single `.py` file that exists inside the configured `OPENCLAW_WORKSPACE`; script arguments and paths outside that workspace are rejected. The command is still capable of running the code in that file, so approve only scripts you trust. Other supported commands are limited to basic location/listing commands, version checks, and read-only Git commands (`status`, `log`, `diff`, `show`). Shell operators and command chaining are rejected.
+Python execution is limited to a single `.py` file that exists inside the configured `OPENCLAW_WORKSPACE`; script arguments and paths outside that workspace are rejected. There is no per-command confirmation, so only place scripts you trust in that workspace and use the marker with care. Other supported commands are limited to basic location/listing commands, version checks, and read-only Git commands (`status`, `log`, `diff`, `show`). Shell operators and command chaining are rejected.
 
 The endpoint is `POST /v1/terminal/execute` and requires the same Bridge bearer token as the other protected API routes. This feature is independent of `$OpenClaw$...$/OpenClaw# OpenClaw ChatGPT Bridge
 
@@ -592,7 +592,7 @@ Authorization: Bearer <BRIDGE_API_TOKEN>
 - `GET /v1/tasks/{task_id}` — inspect status and execution result.
 - `DELETE /v1/tasks/{task_id}` — delete one finished task and its report from the local SQLite ledger; queued or running tasks cannot be deleted.
 - `GET /v1/context/{profile_name}` — return the matching repository-root `context_injection/{profile_name}.txt` file to an authenticated extension request.
-- `POST /v1/terminal/execute` — open a separate local PowerShell terminal for a browser-approved command; Python scripts are restricted to files inside `OPENCLAW_WORKSPACE`.
+- `POST /v1/terminal/execute` — open a separate local PowerShell terminal for a automatically dispatched command; Python scripts are restricted to files inside `OPENCLAW_WORKSPACE`.
 - `POST /v1/cross-convo/messages` — queue a ping between two registered browser tabs.
 - `GET /v1/cross-convo/inbox?tab_id=...` — read queued pings for a recipient tab.
 - `DELETE /v1/cross-convo/queue?tab_id=...` — clear queued pings associated with a tab.
