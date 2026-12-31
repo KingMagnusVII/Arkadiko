@@ -112,6 +112,8 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
 
+        temp_path: Path | None = None
+        process: subprocess.Popen | None = None
         try:
             # Keep an append-only history of commands submitted through the Bridge.
             # Commands must be single-line (validated above), so each entry stays readable.
@@ -173,6 +175,11 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 shutil.rmtree(temp_path, ignore_errors=True)
             completed_status = "completed" if exit_code == 0 else "failed"
         except OSError as exc:
+            # Failures before Popen succeeds have no live console to own cleanup.
+            # Once launched, the background waiter owns the directory until the
+            # paused terminal exits; never delete files while cmd.exe may use them.
+            if temp_path is not None and process is None:
+                shutil.rmtree(temp_path, ignore_errors=True)
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
 
         return {
