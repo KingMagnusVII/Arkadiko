@@ -196,12 +196,14 @@ async function clearTabPingQueue(tabId) {
         chrome.storage.local.get("tabProfiles")
       ]);
     const profileName = String(tabProfiles[key]?.name || "").trim();
+    const profileId = String(tabProfiles[key]?.id || "").trim();
     await chrome.storage.local.set({
       bridgePendingQueueCleanup: { ...bridgePendingQueueCleanup, [key]: true }
     });
 
     const params = new URLSearchParams({ tab_id: key });
     if (profileName) params.set("profile_name", profileName);
+    if (profileId) params.set("profile_id", profileId);
     const result = await apiRequest("/v1/cross-convo/queue?" + params.toString(), {
       method: "DELETE"
     });
@@ -636,6 +638,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               target_tab_id: targetTabId,
               source_profile_name: sourceProfile.name,
               target_profile_name: target.name,
+              source_profile_id: sourceProfile.id,
+              target_profile_id: target.id,
               message: pingText
             })
           });
