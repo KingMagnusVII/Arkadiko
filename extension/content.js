@@ -312,22 +312,44 @@
   }
 
   function findSendButton(composer = findComposer()) {
-    // Bind the Send control to the exact form that owns this composer. A
-    // page-wide query can pick an unrelated visible Send button.
-    const form = composer?.closest("form");
-    const scope = form || composer?.parentElement || document;
+    if (!composer) return null;
+
+    // ChatGPT has moved the Send button between nested composer wrappers.
+    // Search outward from this composer before using a narrowly filtered
+    // page-level fallback; never select a button belonging to another dialog.
     const selectors = [
       'button[data-testid="send-button"]',
+      'button[data-testid*="send"]',
       'button[aria-label="Send prompt"]',
       'button[aria-label^="Send"]',
       'button[type="submit"]'
     ];
-    const candidates = selectors.flatMap(selector => Array.from(scope.querySelectorAll(selector)));
-    return [...new Set(candidates)].find(button =>
-      isVisible(button) &&
-      !button.disabled &&
-      button.getAttribute("aria-disabled") !== "true"
-    ) || null;
+    const scopes = [];
+    const form = composer.closest("form");
+    const composerRoot = composer.closest('[data-testid="composer"]');
+    if (form) scopes.push(form);
+    if (composerRoot && composerRoot !== form) scopes.push(composerRoot);
+
+    let ancestor = composer.parentElement;
+    for (let depth = 0; ancestor && depth < 6; depth += 1, ancestor = ancestor.parentElement) {
+      if (!scopes.includes(ancestor)) scopes.push(ancestor);
+      if (ancestor === form || ancestor === composerRoot) break;
+    }
+
+    const isUsable = button => isVisible(button) &&
+      !button.disabled && button.getAttribute("aria-disabled") !== "true";
+    for (const scope of scopes) {
+      const candidates = selectors.flatMap(selector => Array.from(scope.querySelectorAll(selector)));
+      const match = [...new Set(candidates)].find(isUsable);
+      if (match) return match;
+    }
+
+    // Some layouts render the composer outside a form. Fall back only when
+    // exactly one visible Send control exists, avoiding unrelated page actions.
+    const pageCandidates = [...new Set(selectors.flatMap(selector =>
+      Array.from(document.querySelectorAll(selector))
+    ))].filter(isUsable);
+    return pageCandidates.length === 1 ? pageCandidates[0] : null;
   }
 
   // ChatGPT renders controls asynchronously; poll briefly and fail with a useful message
