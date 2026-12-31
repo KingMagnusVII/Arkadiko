@@ -492,6 +492,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           method: "POST",
           body: JSON.stringify({ command })
         });
+        // Mark receipt immediately after the API responds, before report formatting
+        // or storage writes, so the timeline distinguishes execution from capture.
+        await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
         const report = [
           "Terminal execution " + (result.status || "finished") + ".",
           "Command: " + command,
