@@ -103,7 +103,9 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                     'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
                     f'type "{stdout_path}"',
                     f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
-                    "timeout /t 2 >nul",
+                    "echo.",
+                    "echo Terminal is being kept open. Press any key to close it and finish execution.",
+                    "pause >nul",
                     "exit /b %OPENCLAW_EXIT%",
                     "",
                 ])
