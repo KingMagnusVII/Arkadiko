@@ -495,16 +495,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Mark receipt immediately after the API responds, before report formatting
         // or storage writes, so the timeline distinguishes execution from capture.
         await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
+        if (!result || typeof result !== "object" ||
+            typeof result.status !== "string" ||
+            typeof result.stdout !== "string" ||
+            (result.stderr !== undefined && typeof result.stderr !== "string")) {
+          throw new Error("The terminal API returned an incomplete execution result; no report was submitted.");
+        }
+        // Generate a stable per-execution marker so retries can identify the
+        // exact user turn even if the service worker restarts after Send.
+        const resultId = crypto.randomUUID();
         const report = [
-          "Terminal execution " + (result.status || "finished") + ".",
+          "Terminal execution " + result.status + ".",
           "Command: " + command,
+          "Execution ID: " + resultId,
           "Exit code: " + (result.exit_code ?? "unknown"),
           "",
+          "STDOUT:",
           result.stdout || "(no output)",
+          "",
+          "STDERR:",
+          result.stderr || "(empty)",
           result.error ? "\\nError: " + result.error : ""
         ].join("\\n");
         // Save the report before delivery so a closed/missing tab cannot lose it.
-        const resultId = crypto.randomUUID();
         const reports = await chrome.storage.local.get("bridgeTerminalReports");
         await chrome.storage.local.set({
           bridgeTerminalReports: { ...(reports.bridgeTerminalReports || {}), [String(tabId)]: {
