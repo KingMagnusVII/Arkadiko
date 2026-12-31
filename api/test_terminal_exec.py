@@ -9,7 +9,7 @@ from terminal_exec import _build_terminal_script, _read_capture, validate_comman
 
 
 class TerminalExecutionTests(unittest.TestCase):
-    def test_capture_script_uses_crlf_and_writes_marker_before_pause(self):
+    def test_capture_script_uses_crlf_and_exits_after_writing_marker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             script = _build_terminal_script(
@@ -23,7 +23,9 @@ class TerminalExecutionTests(unittest.TestCase):
         self.assertIn("\r\n", script)
         self.assertNotIn("\n", script.replace("\r\n", ""))
         self.assertLess(script.index("exit-code.txt"), script.index("capture.done"))
-        self.assertLess(script.index("capture.done"), script.index("pause >nul"))
+        self.assertNotIn("pause", script.lower())
+        self.assertIn("exit /b %OPENCLAW_EXIT%", script)
+        self.assertLess(script.index("capture.done"), script.index("exit /b %OPENCLAW_EXIT%"))
         self.assertTrue(script.endswith("\r\n"))
 
     def test_capture_reader_handles_missing_and_utf8_files(self):
