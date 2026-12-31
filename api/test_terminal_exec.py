@@ -2,9 +2,26 @@
 import tempfile, unittest
 from pathlib import Path
 from fastapi import HTTPException
-from terminal_exec import validate_command, _read_capture
+from terminal_exec import validate_command, _read_capture, _build_terminal_script
 
 class TerminalCaptureTests(unittest.TestCase):
+    def test_batch_script_uses_crlf_and_signals_capture_before_pause(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = _build_terminal_script(
+                "echo hello", root / "stdout.txt", root / "stderr.txt",
+                root / "exit-code.txt", root / "capture.done"
+            )
+            self.assertIn("\\r\\n", script)
+            self.assertNotIn("\\n", script.replace("\\r\\n", ""))
+            self.assertLess(script.index("exit-code.txt"), script.index("capture.done"))
+            self.assertLess(script.index("capture.done"), script.index("pause >nul"))
+            self.assertTrue(script.endswith("\\r\\n"))
+
+    def test_missing_capture_file_is_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(_read_capture(Path(directory) / "missing.txt"), "")
+
     def test_reads_utf8_output(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "stdout.txt"
