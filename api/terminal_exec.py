@@ -5,24 +5,9 @@ from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-import uuid
 
 class TerminalExecRequest(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
-
-class TerminalProgressRequest(BaseModel):
-    execution_id: str = Field(min_length=1, max_length=64)
-    stage: str = Field(pattern="^(extension_received|chatgpt_delivered)$")
-
-# Active executions map to their temporary checkpoint directories.
-_TERMINAL_PROGRESS: dict[str, Path] = {}
-_TERMINAL_PROGRESS_LOCK = threading.Lock()
-
-
-def _forget_terminal_progress(execution_id: str) -> None:
-    """Drop a progress entry once its console can no longer accept checkpoints."""
-    with _TERMINAL_PROGRESS_LOCK:
-        _TERMINAL_PROGRESS.pop(execution_id, None)
 
 # Explicit command denylist; names are compared case-insensitively.
 DENIED_COMMANDS = {
@@ -87,14 +72,11 @@ def _read_capture(path: Path) -> str:
     return decoded
 
 
-def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path, checkpoint_dir: Path | None = None) -> str:
-    """Build a BOM-free batch file that prints handoff checkpoints."""
-    # Keep the original five-argument helper contract for callers and tests.
-    checkpoint_dir = checkpoint_dir or captured_path.parent
-    return "\r\n".join([
+def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path) -> str:
+    """Build a BOM-free batch file that captures output, then leaves the console open."""
+    return "\\r\\n".join([
         "@echo off",
         "chcp 65001 >nul",
-        "echo [OpenClaw checkpoint 1/5] Done with this step: Windows terminal launched.",
         f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
         'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
         f'echo %OPENCLAW_EXIT%> "{exit_path}"',
@@ -102,33 +84,18 @@ def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, e
         f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
         # The marker follows both stream files and the exit-code file.
         f'echo captured> "{captured_path}"',
-        "echo [OpenClaw checkpoint 2/5] Done with this step: stdout, stderr and exit code captured.",
-        f'call :wait_for_file "{checkpoint_dir / "checkpoint-api-response.done"}" "[OpenClaw checkpoint 3/5] Done with this step: API response prepared."',
-        f'call :wait_for_file "{checkpoint_dir / "checkpoint-extension-received.done"}" "[OpenClaw checkpoint 4/5] Done with this step: extension received the API response."',
-        f'call :wait_for_file "{checkpoint_dir / "checkpoint-chatgpt-delivered.done"}" "[OpenClaw checkpoint 5/5] Done with this step: ChatGPT confirmed the report was sent."',
         "echo.",
         "echo Terminal is being kept open. Press any key to close it.",
         "pause >nul",
         "exit /b %OPENCLAW_EXIT%",
-        ":wait_for_file",
-        "set /a CHECKPOINT_WAIT=0",
-        ":wait_for_file_loop",
-        'if exist "%~1" (echo %~2& goto :eof)',
-        'if %CHECKPOINT_WAIT% GEQ 300 (echo Timed out waiting for checkpoint: %~2& goto :eof)',
-        "timeout /t 1 /nobreak >nul",
-        "set /a CHECKPOINT_WAIT+=1",
-        "goto wait_for_file_loop",
-        "exit /b %OPENCLAW_EXIT%",
         "",
     ])
 
-
-def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path, execution_id: str) -> None:
-    """Remove capture files and progress state after the console exits."""
+def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> None:
+    """Remove capture files after the visible console exits."""
     try:
         process.wait()
     finally:
-        _forget_terminal_progress(execution_id)
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -147,35 +114,30 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         temp_path: Path | None = None
         process: subprocess.Popen | None = None
         try:
-            # Keep an append-only history of commands submitted through the Bridge.
-            # Commands must be single-line (validated above), so each entry stays readable.
             history_path = Path(__file__).resolve().parent.parent / "history.txt"
             with history_path.open("a", encoding="utf-8", newline="\n") as history:
                 timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
                 history.write(f"{timestamp} | {command}\n")
 
-            # Capture output before the terminal's optional pause. The API must not
-            # wait for the user to close the visible console before delivering results.
+            # Capture output before the visible console pauses, so the API can
+            # return the report without waiting for the user to close the window.
             temp_path = Path(tempfile.mkdtemp(prefix="openclaw-terminal-"))
             stdout_path = temp_path / "stdout.txt"
             stderr_path = temp_path / "stderr.txt"
             exit_path = temp_path / "exit-code.txt"
             captured_path = temp_path / "capture.done"
-            execution_id = uuid.uuid4().hex
             script_path = temp_path / "run-command.cmd"
-            script = _build_terminal_script(command, stdout_path, stderr_path, exit_path, captured_path, temp_path)
-            # Plain UTF-8 avoids a BOM that cmd.exe would interpret as command text.
-            script_path.write_text(script, encoding="utf-8")
+            script_path.write_text(
+                _build_terminal_script(command, stdout_path, stderr_path, exit_path, captured_path),
+                encoding="utf-8",
+            )
             process = subprocess.Popen(
                 [cmd, "/d", "/c", str(script_path)],
                 cwd=str(workspace),
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
                 close_fds=True,
             )
-            with _TERMINAL_PROGRESS_LOCK:
-                _TERMINAL_PROGRESS[execution_id] = temp_path
 
-            # Wait for capture only; the visible terminal may remain paused afterwards.
             deadline = time.monotonic() + 300
             while not captured_path.exists() and process.poll() is None:
                 if time.monotonic() >= deadline:
@@ -183,10 +145,9 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                     process.wait()
                     output = _read_capture(stdout_path)
                     error_output = _read_capture(stderr_path)
-                    _forget_terminal_progress(execution_id)
                     shutil.rmtree(temp_path, ignore_errors=True)
                     return {
-                        "status": "timeout", "command": command, "execution_id": execution_id,
+                        "status": "timeout", "command": command,
                         "stdout": output, "stderr": error_output,
                         "exit_code": None,
                         "error": "Command exceeded the 300-second limit; partial output is included where available.",
@@ -199,64 +160,34 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 exit_code = int(exit_path.read_text(encoding="ascii").strip())
             except (OSError, ValueError):
                 exit_code = process.poll()
+
             if captured_path.exists():
-                # Keep the console and its batch file alive, but release temporary
-                # capture files once the user eventually dismisses the paused window.
                 threading.Thread(
                     target=_cleanup_terminal_directory,
-                    args=(process, temp_path, execution_id),
+                    args=(process, temp_path),
                     daemon=True,
                 ).start()
             else:
-                _forget_terminal_progress(execution_id)
                 shutil.rmtree(temp_path, ignore_errors=True)
             completed_status = "completed" if exit_code == 0 else "failed"
         except OSError as exc:
-            # Failures before Popen succeeds have no live console to own cleanup.
-            # Once launched, the background waiter owns the directory until the
-            # paused terminal exits; never delete files while cmd.exe may use them.
             if temp_path is not None:
                 if process is None:
-                    if "execution_id" in locals():
-                        _forget_terminal_progress(execution_id)
                     shutil.rmtree(temp_path, ignore_errors=True)
                 else:
-                    # Popen succeeded but a later capture operation failed. Keep
-                    # files available to the live console, then clean them on exit.
                     threading.Thread(
                         target=_cleanup_terminal_directory,
-                        args=(process, temp_path, execution_id),
+                        args=(process, temp_path),
                         daemon=True,
                     ).start()
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
 
-        # Signal stage three only after the capture and response fields are ready.
-        (temp_path / "checkpoint-api-response.done").write_text("done", encoding="ascii")
         return {
             "status": completed_status,
             "command": command,
-            "execution_id": execution_id,
             "stdout": output,
             "stderr": error_output,
             "exit_code": exit_code,
         }
-
-
-    @router.post("/progress", dependencies=[Depends(require_token)])
-    def report_terminal_progress(body: TerminalProgressRequest) -> dict[str, bool]:
-        """Release the matching visible-console checkpoint from the extension."""
-        with _TERMINAL_PROGRESS_LOCK:
-            directory = _TERMINAL_PROGRESS.get(body.execution_id)
-        if directory is None or not directory.exists():
-            raise HTTPException(status_code=404, detail="Terminal execution is no longer active.")
-        marker = (
-            "checkpoint-extension-received.done"
-            if body.stage == "extension_received"
-            else "checkpoint-chatgpt-delivered.done"
-        )
-        temporary = directory / (marker + ".tmp")
-        temporary.write_text("done", encoding="ascii")
-        os.replace(temporary, directory / marker)
-        return {"ok": True}
 
     return router
