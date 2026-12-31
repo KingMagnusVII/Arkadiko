@@ -302,6 +302,40 @@ class CrossConvoReservationTests(unittest.TestCase):
             "SELECT 1 FROM cross_convo_dedup WHERE message_id='completed-old-tab'"
         ).fetchone())
 
+    def test_cleanup_by_profile_id_does_not_delete_same_name_profile(self):
+        # Two distinct tabs may legitimately share a display name. Cleaning
+        # one stable profile must not remove the other profile's queued ping.
+        self.db.execute(
+            """INSERT INTO cross_convo_messages(
+                message_id, source_tab_id, target_tab_id, source_profile_name,
+                target_profile_name, source_profile_id, target_profile_id,
+                message, status, created_at
+            ) VALUES ('profile-a', 11, 22, 'Main', 'ChatGPT', 'sender-a',
+                      'profile-a', 'one', 'queued', ?)""",
+            (utc_now(),),
+        )
+        self.db.execute(
+            """INSERT INTO cross_convo_messages(
+                message_id, source_tab_id, target_tab_id, source_profile_name,
+                target_profile_name, source_profile_id, target_profile_id,
+                message, status, created_at
+            ) VALUES ('profile-b', 33, 44, 'Main', 'ChatGPT', 'sender-b',
+                      'profile-b', 'two', 'queued', ?)""",
+            (utc_now(),),
+        )
+        self.db.commit()
+
+        clear_queue = self._endpoint("/v1/cross-convo/queue")
+        result = clear_queue(tab_id=99, profile_name="ChatGPT", profile_id="profile-a")
+
+        self.assertEqual(result["deleted_count"], 1)
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='profile-a'"
+        ).fetchone())
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='profile-b'"
+        ).fetchone())
+
     def test_schema_migrates_legacy_dedup_profile_columns(self):
         legacy = sqlite3.connect(":memory:")
         legacy.row_factory = sqlite3.Row
@@ -318,7 +352,10 @@ class CrossConvoReservationTests(unittest.TestCase):
         columns = {
             row["name"] for row in legacy.execute("PRAGMA table_info(cross_convo_dedup)")
         }
-        self.assertTrue({"source_profile_name", "target_profile_name"}.issubset(columns))
+        self.assertTrue({
+            "source_profile_name", "target_profile_name",
+            "source_profile_id", "target_profile_id"
+        }.issubset(columns))
         legacy.close()
 
     def test_schema_migrates_reserved_at_column(self):
