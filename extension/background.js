@@ -777,7 +777,20 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     try {
       await setBridgeState(tabId, false);
     } catch (error) {
-      console.warn("Could not finish in-flight ping submissions for closed tab", tabId, error);
+      console.warn("Could not finish Bridge shutdown for closed tab", tabId, error);
+      // Preserve cleanup intent. Do not delete the queue while a submission
+      // is still active; the worker restart or end notification will retry it.
+      try {
+        const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
+        await chrome.storage.local.set({
+          bridgePendingQueueCleanup: {
+            ...(pending.bridgePendingQueueCleanup || {}),
+            [tabKey]: true
+          }
+        });
+      } catch (storageError) {
+        console.warn("Could not persist closed-tab queue cleanup", tabId, storageError);
+      }
     }
     try {
       const { bridgeTabStates = {}, deletedTabProfiles = {} } =
@@ -794,10 +807,12 @@ chrome.tabs.onRemoved.addListener((tabId) => {
       console.warn("Could not clear Bridge state for closed tab", tabId, error);
     }
 
-    try {
-      await clearTabPingQueue(tabId);
-    } catch (error) {
-      console.warn("Could not clear pings for closed tab; cleanup will retry", tabId, error);
+    // setBridgeState already clears the queue or persists a retry marker.
+    // Retry here only when no in-flight submission can still recreate the row.
+    if (!activePingSubmissions.get(tabId)?.size) {
+      await retryPendingQueueCleanups(tabId).catch(error =>
+        console.warn("Could not retry closed-tab ping cleanup", tabId, error)
+      );
     }
   })();
 });
