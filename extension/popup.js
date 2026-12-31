@@ -2,7 +2,6 @@ const endpointInput = document.querySelector("#endpoint");
 const tokenInput = document.querySelector("#token");
 const status = document.querySelector("#status");
 const taskMeta = document.querySelector("#task-meta");
-const processSteps = document.querySelector("#process-steps");
 const resultBox = document.querySelector("#result");
 const copyButton = document.querySelector("#copy");
 const deleteReportButton = document.querySelector("#delete-report");
@@ -40,22 +39,7 @@ function paintBridgeOpen(open) {
     : "Bridge closed · new tagged tasks will not be sent.";
 }
 
-function renderProgress(saved = {}) {
-  const progress = saved.bridgeTerminalProgress?.[String(selectedProfile?.tabId)] || null;
-  processSteps.replaceChildren();
-  for (const item of progress?.steps || []) {
-    // Ignore stale delivery warnings written by earlier extension versions.
-    if (/^(Delivery in progress|NOT CONFIRMED:)/i.test(String(item.message || ""))) continue;
-    const line = document.createElement("div");
-    line.className = "process-step";
-    line.dataset.kind = item.kind || "neutral";
-    line.textContent = item.message || item.stage || "Processing";
-    processSteps.append(line);
-  }
-}
-
 function renderLatest(saved) {
-  renderProgress(saved);
   const terminal = saved.bridgeTerminalReports?.[String(selectedProfile?.tabId)] || null;
   if (terminal?.report) {
     latestReport = terminal.report;
@@ -157,7 +141,7 @@ async function ensureActiveProfile() {
       profileInput.value = selectedProfile.name || "ChatGPT";
       profileMeta.textContent = "TAB " + selectedProfile.tabId;
       renderProfileOptions();
-      const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalProgress", "bridgeTerminalReports"]);
+      const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalReports"]);
       renderLatest(saved);
       await refreshActiveBridgeState();
     } else {
@@ -182,7 +166,7 @@ async function ensureActiveProfile() {
     renderProfileOptions();
     profileInput.disabled = !selectedProfile;
     profileMeta.textContent = "PROFILE DELETED · Tab " + tab.id;
-    const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalProgress", "bridgeTerminalReports"]);
+    const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalReports"]);
     renderLatest(saved);
     await refreshActiveBridgeState();
     return;
@@ -202,7 +186,7 @@ async function ensureActiveProfile() {
   profileInput.disabled = false;
   profileInput.value = profile.name || "ChatGPT";
   profileMeta.textContent = "TAB " + tab.id;
-  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalProgress", "bridgeTerminalReports"]);
+  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalReports"]);
   renderLatest(saved);
   await refreshActiveBridgeState();
 }
@@ -278,7 +262,7 @@ async function createActiveProfile() {
   profileInput.disabled = false;
   profileMeta.textContent = "TAB " + activeTabId;
   renderProfileOptions();
-  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalProgress", "bridgeTerminalReports"]);
+  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalReports"]);
   renderLatest(saved);
   await refreshActiveBridgeState();
   setStatus("Profile added for this ChatGPT tab.");
@@ -350,7 +334,7 @@ async function deleteSelectedProfile() {
       ? "PROFILE DELETED · Tab " + profile.tabId
       : selectedProfile ? "TAB " + selectedProfile.tabId : "No profiles";
     renderProfileOptions();
-    const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalProgress", "bridgeTerminalReports"]);
+    const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalReports"]);
     renderLatest(saved);
     await refreshActiveBridgeState();
     setStatus("Deleted profile “" + profile.name + "”. The ChatGPT tab remains open.");
@@ -367,7 +351,7 @@ async function selectProfile(profileId) {
   profileInput.value = profile.name || "";
   profileMeta.textContent = "TAB " + profile.tabId;
   renderProfileOptions();
-  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalProgress", "bridgeTerminalReports"]);
+  const saved = await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks", "bridgeTerminalReports"]);
   renderLatest(saved);
   await refreshActiveBridgeState();
   await refreshUncertainPings();
@@ -662,8 +646,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.bridgeLastStatus?.newValue) {
     setStatus(changes.bridgeLastStatus.newValue.message, changes.bridgeLastStatus.newValue.kind);
   }
-  if (changes.bridgeProfileQueuedTasks || changes.bridgeProfileResults || changes.bridgeTerminalProgress || changes.bridgeTerminalReports) {
-    chrome.storage.local.get(["bridgeProfileQueuedTasks", "bridgeProfileResults", "bridgeTerminalProgress", "bridgeTerminalReports"]).then(renderLatest);
+  if (changes.bridgeProfileQueuedTasks || changes.bridgeProfileResults || changes.bridgeTerminalReports) {
+    chrome.storage.local.get(["bridgeProfileQueuedTasks", "bridgeProfileResults", "bridgeTerminalReports"]).then(renderLatest);
   }
   if (changes.deletedTabProfiles) {
     deletedTabProfiles = changes.deletedTabProfiles.newValue || {};
