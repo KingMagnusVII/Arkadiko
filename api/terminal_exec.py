@@ -1,6 +1,6 @@
 """Run tagged commands in a separate local Windows terminal."""
 from __future__ import annotations
-import os, re, shlex, shutil, subprocess, tempfile
+import os, re, shlex, shutil, subprocess, tempfile, threading, time
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
@@ -69,6 +69,14 @@ def _read_capture(path: Path) -> str:
     return decoded
 
 
+def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> None:
+    """Remove capture files after the user closes the paused console."""
+    try:
+        process.wait()
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
 
@@ -89,55 +97,79 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
                 history.write(f"{timestamp} | {command}\n")
 
-            # Capture streams separately so the report can distinguish normal output
-            # from errors. Read timeout output before TemporaryDirectory cleans it up.
-            with tempfile.TemporaryDirectory(prefix="openclaw-terminal-") as temp_dir:
-                temp_path = Path(temp_dir)
-                stdout_path = temp_path / "stdout.txt"
-                stderr_path = temp_path / "stderr.txt"
-                script_path = temp_path / "run-command.cmd"
-                script = "\r\n".join([
-                    "@echo off",
-                    "chcp 65001 >nul",
-                    f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
-                    'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
-                    f'type "{stdout_path}"',
-                    f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
-                    "echo.",
-                    "echo Terminal is being kept open. Press any key to close it and finish execution.",
-                    "pause >nul",
-                    "exit /b %OPENCLAW_EXIT%",
-                    "",
-                ])
-                script_path.write_text(script, encoding="utf-8")  # cmd.exe treats a UTF-8 BOM as command text.
-                try:
-                    completed = subprocess.run(
-                        [cmd, "/d", "/c", str(script_path)],
-                        cwd=str(workspace),
-                        creationflags=subprocess.CREATE_NEW_CONSOLE,
-                        timeout=300,
-                        close_fds=True,
-                    )
-                except subprocess.TimeoutExpired:
-                    # The temp directory is still alive here; preserve partial output.
+            # Capture output before the terminal's optional pause. The API must not
+            # wait for the user to close the visible console before delivering results.
+            temp_path = Path(tempfile.mkdtemp(prefix="openclaw-terminal-"))
+            stdout_path = temp_path / "stdout.txt"
+            stderr_path = temp_path / "stderr.txt"
+            exit_path = temp_path / "exit-code.txt"
+            captured_path = temp_path / "capture.done"
+            script_path = temp_path / "run-command.cmd"
+            script = "\\r\\n".join([
+                "@echo off",
+                "chcp 65001 >nul",
+                f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
+                'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
+                f'echo %OPENCLAW_EXIT%> "{exit_path}"',
+                f'type "{stdout_path}"',
+                f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
+                f'echo captured> "{captured_path}"',
+                "echo.",
+                "echo Terminal is being kept open. Press any key to close it.",
+                "pause >nul",
+                "exit /b %OPENCLAW_EXIT%",
+                "",
+            ])
+            script_path.write_text(script, encoding="utf-8")  # cmd.exe treats a UTF-8 BOM as command text.
+            process = subprocess.Popen(
+                [cmd, "/d", "/c", str(script_path)],
+                cwd=str(workspace),
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                close_fds=True,
+            )
+
+            deadline = time.monotonic() + 300
+            while not captured_path.exists() and process.poll() is None:
+                if time.monotonic() >= deadline:
+                    process.kill()
+                    process.wait()
+                    output = _read_capture(stdout_path)
+                    error_output = _read_capture(stderr_path)
+                    shutil.rmtree(temp_path, ignore_errors=True)
                     return {
                         "status": "timeout", "command": command,
-                        "stdout": _read_capture(stdout_path),
-                        "stderr": _read_capture(stderr_path),
+                        "stdout": output, "stderr": error_output,
                         "exit_code": None,
                         "error": "Command exceeded the 300-second limit; partial output is included where available.",
                     }
-                output = _read_capture(stdout_path)
-                error_output = _read_capture(stderr_path)
+                time.sleep(0.05)
+
+            output = _read_capture(stdout_path)
+            error_output = _read_capture(stderr_path)
+            try:
+                exit_code = int(exit_path.read_text(encoding="ascii").strip())
+            except (OSError, ValueError):
+                exit_code = process.poll()
+            if captured_path.exists():
+                # Keep the console and its batch file alive, but release temporary
+                # capture files once the user eventually dismisses the paused window.
+                threading.Thread(
+                    target=_cleanup_terminal_directory,
+                    args=(process, temp_path),
+                    daemon=True,
+                ).start()
+            else:
+                shutil.rmtree(temp_path, ignore_errors=True)
+            completed_status = "completed" if exit_code == 0 else "failed"
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
 
         return {
-            "status": "completed" if completed.returncode == 0 else "failed",
+            "status": completed_status,
             "command": command,
             "stdout": output,
             "stderr": error_output,
-            "exit_code": completed.returncode,
+            "exit_code": exit_code,
         }
 
 
