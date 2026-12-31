@@ -42,6 +42,11 @@ def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
             raise HTTPException(status_code=403, detail=f"{name} is blocked by the terminal denylist.")
     return value, None
 
+def _build_cmd_command_line(cmd: str, command: str) -> str:
+    """Build a raw Windows command line so cmd.exe receives shell text unchanged."""
+    return f'"{cmd}" /d /k {command}'
+
+
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
     @router.post("/execute", dependencies=[Depends(require_token)], status_code=202)
@@ -57,7 +62,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             # Python quote the whole command for CreateProcess, which cmd.exe
             # can misparse when the command itself contains quoted paths and
             # shell operators such as: cd "C:\\path with spaces" && git pull.
-            command_line = f'"{cmd}" /d /k {command}'
+            command_line = _build_cmd_command_line(cmd, command)
             subprocess.Popen(command_line, executable=cmd, cwd=str(workspace),
                              creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
         except OSError as exc:
