@@ -229,12 +229,18 @@
 
   // Ping reporting is best-effort: a storage/status failure must not block
   // independent terminal execution found in the same assistant response.
-  async function reportPingStatus(message, kind = "error") {
+  // Status storage is diagnostic, never a prerequisite for dispatch. Keep
+  // failures here from interrupting either ping or terminal command processing.
+  async function reportStatusSafely(message, kind = "neutral", extra = {}) {
     try {
-      await reportStatus(message, kind);
+      await reportStatus(message, kind, extra);
     } catch (error) {
-      console.warn("Could not report ping status:", error);
+      console.warn("Could not save Bridge status:", error);
     }
+  }
+
+  async function reportPingStatus(message, kind = "error") {
+    await reportStatusSafely(message, kind);
   }
 
   // Wait for this tab's saved state before applying popup commands. This avoids
@@ -263,6 +269,27 @@
   }
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  // Runtime messaging can occasionally remain pending if the extension worker
+  // is suspended or its response channel stalls. Bound ping waiting so a ping
+  // cannot prevent independent $exec$ blocks in the same assistant turn.
+  const PING_DISPATCH_TIMEOUT_MS = 10000;
+  async function sendRuntimeMessageWithTimeout(message, timeoutMs, label) {
+    let timeoutId;
+    try {
+      return await Promise.race([
+        chrome.runtime.sendMessage(message),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(label + " timed out after " + timeoutMs + " ms.")),
+            timeoutMs
+          );
+        })
+      ]);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+    }
+  }
 
   async function initializeTaskHistory() {
     // Match ping detection: do not scan restored turns until history has fully settled.
@@ -980,10 +1007,14 @@
   const pingTimers = new WeakMap();
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
-  const execProcessed = new WeakMap();
+  // Keep execution reservations by turn signature, not DOM node. ChatGPT can
+  // replace a message element during a re-render; a node-local guard would then
+  // allow the same command to be submitted a second time.
+  const execDispatchSignatures = new Set();
+  // Retry state also follows the immutable turn signature across DOM replacement.
+  const execRetryState = new Map();
   // Retry only failures known to have happened before the API request. Bound
   // retries and space them out so a rejected command cannot create a tight loop.
-  const execRetryState = new WeakMap();
   const EXEC_RETRY_LIMIT = 3;
   const EXEC_RETRY_DELAY_MS = 5000;
   // Prefer ChatGPT's persistent message/turn identifiers. Identical assistant
@@ -1179,12 +1210,12 @@
           if (!stateReady || !enabled) break;
           let result;
           try {
-            result = await chrome.runtime.sendMessage({
+            result = await sendRuntimeMessageWithTimeout({
               type: "openclaw-bridge-send-ping",
               targetName: ping.targetName,
               message: ping.message,
               requestId
-            });
+            }, PING_DISPATCH_TIMEOUT_MS, "Ping dispatch to " + ping.targetName);
           } catch (error) {
             // A ping transport failure must not abort this assistant turn's
             // independent $exec$ dispatch later in the same processing pass.
@@ -1211,18 +1242,17 @@
         // enforces its command allowlist and workspace boundary. Record the key
         // before dispatch so a lost response cannot trigger a duplicate terminal.
         const execs = extractExecCommands(turnText);
-        const completedExecs = execProcessed.get(node) || new Set();
         for (let index = 0; index < execs.length; index += 1) {
           const command = execs[index];
           const key = JSON.stringify([index, command]);
           const signature = getPingSignature(node, key, turnText);
-          if (completedExecs.has(key) || execHistoricalSignatures.has(signature)) continue;
+          if (execDispatchSignatures.has(signature) || execHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
-          const retryStates = execRetryState.get(node) || new Map();
-          const retryState = retryStates.get(key) || { count: 0, nextAt: 0 };
+          const retryState = execRetryState.get(signature) || { count: 0, nextAt: 0 };
           if (Date.now() < retryState.nextAt) continue;
-          completedExecs.add(key);
-          execProcessed.set(node, completedExecs);
+          // Reserve synchronously before the first await. Any overlapping
+          // observer or replacement DOM node now sees this exact turn as claimed.
+          execDispatchSignatures.add(signature);
           let result;
           try {
             result = await chrome.runtime.sendMessage({
@@ -1232,7 +1262,7 @@
           } catch (error) {
             // The worker may have executed the command before its response channel
             // disconnected. Do not retry automatically: that could run it twice.
-            await reportStatus(
+            await reportStatusSafely(
               "Terminal command outcome is unknown: " + error.message +
               " The dispatch is held to prevent accidental duplicate execution.",
               "error"
@@ -1249,18 +1279,19 @@
             if (result?.safeToRetry === true) {
               const count = retryState.count + 1;
               if (count < EXEC_RETRY_LIMIT) {
-                retryStates.set(key, { count, nextAt: Date.now() + EXEC_RETRY_DELAY_MS });
-                execRetryState.set(node, retryStates);
-                completedExecs.delete(key);
-                await reportStatus(
+                execRetryState.set(signature, { count, nextAt: Date.now() + EXEC_RETRY_DELAY_MS });
+                // This response proves the request was rejected before execution,
+                // so releasing the reservation is safe; the timed retry can claim it.
+                execDispatchSignatures.delete(signature);
+                await reportStatusSafely(
                   "Terminal command was rejected before execution: " + detail +
                   " A safe retry is scheduled (" + (count + 1) + "/" + EXEC_RETRY_LIMIT + ").",
                   "error"
                 );
               } else {
-                completedExecs.add(key);
+                execDispatchSignatures.add(signature);
                 execHistoricalSignatures.add(signature);
-                await reportStatus(
+                await reportStatusSafely(
                   "Terminal command was rejected before execution after " + EXEC_RETRY_LIMIT +
                   " attempts: " + detail + " Edit the command in a new assistant turn before retrying.",
                   "error"
@@ -1269,15 +1300,17 @@
             } else {
               // An API request was attempted; preserve the at-most-once guard
               // because the server may have run the command before the response failed.
-              completedExecs.add(key);
+              // Keep the reservation: once the API request may have started,
+              // automatic retry could execute a non-idempotent command twice.
+              execDispatchSignatures.add(signature);
               execHistoricalSignatures.add(signature);
-              await reportStatus("Terminal command outcome is uncertain: " + detail +
+              await reportStatusSafely("Terminal command outcome is uncertain: " + detail +
                 " The dispatch is held to prevent accidental duplicate execution.", "error");
             }
           } else {
+            execDispatchSignatures.add(signature);
             execHistoricalSignatures.add(signature);
-            retryStates.delete(key);
-            execRetryState.set(node, retryStates);
+            execRetryState.delete(signature);
           }
         }
       } finally {
