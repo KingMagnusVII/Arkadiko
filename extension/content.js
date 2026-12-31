@@ -756,7 +756,13 @@
       return true;
     }
     if (message?.type === "openclaw-bridge-insert-result") {
-      insertResultIntoChat(message.report, message.resultId || null).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
+      // A freshly injected content script may receive the result before its
+      // asynchronous storage read has restored the Bridge's enabled state.
+      // Wait for initialization instead of incorrectly rejecting valid output.
+      stateReadyPromise
+        .then(() => insertResultIntoChat(message.report, message.resultId || null))
+        .then(sendResponse)
+        .catch(error => sendResponse({ ok: false, error: error.message }));
       return true;
     }
     return false;
