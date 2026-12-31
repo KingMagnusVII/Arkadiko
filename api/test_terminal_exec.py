@@ -12,11 +12,11 @@ class TerminalCaptureTests(unittest.TestCase):
                 "echo hello", root / "stdout.txt", root / "stderr.txt",
                 root / "exit-code.txt", root / "capture.done"
             )
-            self.assertIn("\\r\\n", script)
-            self.assertNotIn("\\n", script.replace("\\r\\n", ""))
+            self.assertIn("\r\n", script)
+            self.assertNotIn("\n", script.replace("\r\n", ""))
             self.assertLess(script.index("exit-code.txt"), script.index("capture.done"))
             self.assertLess(script.index("capture.done"), script.index("pause >nul"))
-            self.assertTrue(script.endswith("\\r\\n"))
+            self.assertTrue(script.endswith("\r\n"))
 
     def test_missing_capture_file_is_empty(self):
         with tempfile.TemporaryDirectory() as directory:
