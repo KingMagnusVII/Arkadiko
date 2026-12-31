@@ -1156,11 +1156,17 @@
             type: "openclaw-bridge-terminal-exec",
             command
           });
-          await reportStatus(
-            result?.ok ? "Started command in a new terminal: " + command
-              : "Terminal command rejected: " + (result?.error || "Unknown error."),
-            result?.ok ? "working" : "error"
-          );
+          // The background worker owns terminal progress and report-delivery status.
+          // A successful response means execution finished and the result was captured;
+          // it does not necessarily mean the report was delivered to ChatGPT. In
+          // particular, deliveryPending=true must not be overwritten by a generic
+          // "Started command" message here.
+          if (!result || result.ok !== true) {
+            await reportStatus(
+              "Terminal command failed: " + (result?.error || "The extension did not receive a response."),
+              "error"
+            );
+          }
         }
       } finally {
         pingProcessing.delete(node);
