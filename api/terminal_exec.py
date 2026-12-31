@@ -5,6 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from process_utils import terminate_process_tree
 
 class TerminalExecRequest(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
@@ -134,23 +135,39 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             process = subprocess.Popen(
                 [cmd, "/d", "/c", str(script_path)],
                 cwd=str(workspace),
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                creationflags=subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP,
                 close_fds=True,
             )
 
             deadline = time.monotonic() + 300
             while not captured_path.exists() and process.poll() is None:
                 if time.monotonic() >= deadline:
-                    process.kill()
-                    process.wait()
+                    terminate_process_tree(process.pid)
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        # Preserve the API response even if Windows cannot reap
+                        # the console process immediately; cleanup waits in background.
+                        try:
+                            process.kill()
+                            process.wait(timeout=5)
+                        except (OSError, subprocess.TimeoutExpired):
+                            pass
                     output = _read_capture(stdout_path)
                     error_output = _read_capture(stderr_path)
-                    shutil.rmtree(temp_path, ignore_errors=True)
+                    if process.poll() is None:
+                        threading.Thread(
+                            target=_cleanup_terminal_directory,
+                            args=(process, temp_path),
+                            daemon=True,
+                        ).start()
+                    else:
+                        shutil.rmtree(temp_path, ignore_errors=True)
                     return {
                         "status": "timeout", "command": command,
                         "stdout": output, "stderr": error_output,
                         "exit_code": None,
-                        "error": "Command exceeded the 300-second limit; partial output is included where available.",
+                        "error": "Command exceeded the 300-second limit; its process tree was terminated where possible. Partial output is included where available.",
                     }
                 time.sleep(0.05)
 
