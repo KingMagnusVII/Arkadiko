@@ -1,4 +1,4 @@
-"""Regression tests for the explicitly approved terminal command feature."""
+"""Regression tests for terminal command denylist validation."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,13 +48,23 @@ class TerminalCommandValidationTests(unittest.TestCase):
             with self.subTest(command=command), self.assertRaises(HTTPException):
                 validate_command(command, self.workspace)
 
-    def test_keeps_version_and_read_only_git_commands(self):
-        self.assertEqual(validate_command("python --version", self.workspace), (["python", "--version"], None))
-        self.assertEqual(validate_command("git status", self.workspace), (["git", "status"], None))
-        self.assertEqual(validate_command("git diff", self.workspace), (["git", "diff"], None))
+    def test_allows_commands_outside_a_fixed_allowlist(self):
+        # git pull was the motivating example; executable must exist on PATH.
+        import shutil
+        if shutil.which("git"):
+            self.assertEqual(validate_command("git pull", self.workspace), (["git", "pull"], None))
 
-    def test_rejects_non_read_only_git_and_python_arguments(self):
-        for command in ("git push", "python hello.py --dangerous", "python -c print(1)"):
+    def test_blocks_dangerous_commands_and_subcommands(self):
+        for command in (
+            "format C:", "shutdown /s", "powershell -Command whoami",
+            "cmd /c whoami", "git reset --hard", "git clean -fd",
+            "python -c print(1)", "node -e console.log(1)",
+        ):
+            with self.subTest(command=command), self.assertRaises(HTTPException):
+                validate_command(command, self.workspace)
+
+    def test_blocks_python_paths_outside_workspace_and_extra_arguments(self):
+        for command in ("python hello.py --dangerous", "python -c print(1)"):
             with self.subTest(command=command), self.assertRaises(HTTPException):
                 validate_command(command, self.workspace)
 
