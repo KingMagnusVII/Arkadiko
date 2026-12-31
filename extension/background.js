@@ -434,8 +434,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           "Exit code: " + (result.exit_code ?? "unknown"),
           "",
           result.stdout || "(no output)",
-          result.error ? "\\nError: " + result.error : ""
-        ].join("\\n");
+          result.error ? "\nError: " + result.error : ""
+        ].join("\n");
         // Deliver the captured terminal result into the same ChatGPT tab.
         // The content script submits it through the existing confirmed composer flow.
         const delivery = await chrome.tabs.sendMessage(tabId, {
