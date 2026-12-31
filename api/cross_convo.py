@@ -196,11 +196,12 @@ def create_cross_convo_router(
         profile_name: str | None = Query(default=None, min_length=1, max_length=80),
         profile_id: str | None = Query(default=None, min_length=1, max_length=80),
     ) -> dict[str, int]:
-        """Delete pings tied to this tab or its stable profile ID.
+        """Clear not-yet-submitted pings tied to this tab or stable profile ID.
 
-        Profile-name matching is retained only for legacy rows created before
-        stable profile IDs were stored. New rows are isolated by profile ID,
-        so duplicate display names cannot clear another tab's queue.
+        Queued/reserved rows are safe to remove. A row already in 'sending'
+        has an unknown ChatGPT submission outcome, so preserve it as 'uncertain'
+        for explicit review rather than silently losing a possibly delivered ping.
+        Profile-name matching is retained only for legacy rows.
         """
         name = profile_name.strip() if profile_name else None
         stable_id = profile_id.strip() if profile_id else None
@@ -217,27 +218,32 @@ def create_cross_convo_router(
                 tab_id, tab_id, stable_id, stable_id, stable_id,
                 name, name, name,
             )
+            # An in-flight submission has an ambiguous outcome. Preserve it
+            # for review; deleting it here could lose a ping ChatGPT accepted.
+            db.execute(
+                "UPDATE cross_convo_messages SET status='uncertain' WHERE " +
+                where + " AND status='sending'",
+                parameters,
+            )
+            safe_to_delete = where + " AND status IN ('queued', 'reserved')"
             matching_ids = db.execute(
-                "SELECT message_id FROM cross_convo_messages WHERE " + where,
+                "SELECT message_id FROM cross_convo_messages WHERE " + safe_to_delete,
                 parameters,
             ).fetchall()
             message_ids = [row["message_id"] for row in matching_ids]
             cursor = db.execute(
-                "DELETE FROM cross_convo_messages WHERE " + where,
+                "DELETE FROM cross_convo_messages WHERE " + safe_to_delete,
                 parameters,
             )
             deleted_count = cursor.rowcount
-            # Queue rows and their tombstones are removed in the same transaction.
+            # Only tombstones for safely cancelled, not-yet-submitted rows are
+            # removed. Uncertain rows retain their idempotency history.
             if message_ids:
                 placeholders = ",".join("?" for _ in message_ids)
                 db.execute(
                     f"DELETE FROM cross_convo_dedup WHERE message_id IN ({placeholders})",
                     message_ids,
                 )
-            db.execute(
-                "DELETE FROM cross_convo_dedup WHERE " + where,
-                parameters,
-            )
         return {"tab_id": tab_id, "deleted_count": deleted_count}
 
     @router.get("/v1/cross-convo/inbox", dependencies=[Depends(require_token)])
