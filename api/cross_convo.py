@@ -147,9 +147,26 @@ def create_cross_convo_router(
             ).fetchone()
             if (dedup is None or dedup["source_tab_id"] != body.source_tab_id or
                     dedup["target_tab_id"] != body.target_tab_id or dedup["message"] != message or
-                    dedup["source_profile_id"] != source_profile_id or
-                    dedup["target_profile_id"] != target_profile_id):
+                    dedup["source_profile_id"] not in ("", source_profile_id) or
+                    dedup["target_profile_id"] not in ("", target_profile_id)):
                 raise HTTPException(status_code=409, detail="Ping ID conflicts with an existing message.")
+            # A retry from a newer extension may carry stable IDs for a request
+            # first accepted by an older version. Backfill only empty legacy IDs.
+            if cursor.rowcount == 0 and (source_profile_id or target_profile_id):
+                db.execute(
+                    """UPDATE cross_convo_dedup
+                       SET source_profile_id=CASE WHEN source_profile_id='' THEN ? ELSE source_profile_id END,
+                           target_profile_id=CASE WHEN target_profile_id='' THEN ? ELSE target_profile_id END
+                       WHERE message_id=?""",
+                    (source_profile_id, target_profile_id, message_id),
+                )
+                db.execute(
+                    """UPDATE cross_convo_messages
+                       SET source_profile_id=CASE WHEN source_profile_id='' THEN ? ELSE source_profile_id END,
+                           target_profile_id=CASE WHEN target_profile_id='' THEN ? ELSE target_profile_id END
+                       WHERE message_id=?""",
+                    (source_profile_id, target_profile_id, message_id),
+                )
             if cursor.rowcount == 1:
                 db.execute(
                     """INSERT INTO cross_convo_messages(
