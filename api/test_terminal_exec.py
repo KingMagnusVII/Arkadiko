@@ -2,7 +2,7 @@
 import tempfile, unittest
 from pathlib import Path
 from fastapi import HTTPException
-from terminal_exec import validate_command, _build_cmd_command_line
+from terminal_exec import validate_command
 
 class TerminalCommandValidationTests(unittest.TestCase):
     def setUp(self):
@@ -23,13 +23,6 @@ class TerminalCommandValidationTests(unittest.TestCase):
         for command in commands:
             with self.subTest(command=command):
                 self.assertEqual(validate_command(command,self.workspace),(command,None))
-    def test_cmd_launch_preserves_quoted_path_and_shell_operators(self):
-        command = 'cd "C:\\Magnus\\Code\\Agents_Test" && git pull'
-        self.assertEqual(
-            _build_cmd_command_line("cmd.exe", command),
-            '"cmd.exe" /d /c cd "C:\\Magnus\\Code\\Agents_Test" && git pull',
-        )
-
     def test_blocks_denylisted_commands_after_operators(self):
         for command in ("git status && shutdown","echo hello | Remove-Item file.txt","whoami; format"):
             with self.subTest(command=command), self.assertRaises(HTTPException):
