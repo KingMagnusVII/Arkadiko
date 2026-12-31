@@ -109,7 +109,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                     "exit /b %OPENCLAW_EXIT%",
                     "",
                 ])
-                script_path.write_text(script, encoding="utf-8-sig")
+                script_path.write_text(script, encoding="utf-8")  # cmd.exe treats a UTF-8 BOM as command text.
                 try:
                     completed = subprocess.run(
                         [cmd, "/d", "/c", str(script_path)],
