@@ -43,6 +43,32 @@ def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
             raise HTTPException(status_code=403, detail=f"{name} is blocked by the terminal denylist.")
     return value, None
 
+MAX_CAPTURE_BYTES = 64 * 1024
+
+
+def _read_capture(path: Path) -> str:
+    """Decode bounded console output and make truncation explicit."""
+    if not path.exists():
+        return ""
+    data = path.read_bytes()
+    truncated = len(data) > MAX_CAPTURE_BYTES
+    if truncated:
+        data = data[:MAX_CAPTURE_BYTES]
+    # chcp 65001 makes cmd redirection UTF-8; tolerate UTF-16 tools too.
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        decoded = data.decode("utf-16", errors="replace")
+    else:
+        try:
+            decoded = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # Some legacy console programs still emit the active Windows code page.
+            import locale
+            decoded = data.decode(locale.getpreferredencoding(False), errors="replace")
+    if truncated:
+        decoded += "\n[Output truncated after 64 KiB to keep the execution report within extension storage limits.]"
+    return decoded
+
+
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
 
@@ -54,23 +80,6 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         cmd = shutil.which("cmd.exe") or shutil.which("cmd")
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
-
-        def read_capture(path: Path) -> str:
-            """Decode bounded console output and make truncation explicit."""
-            if not path.exists():
-                return ""
-            data = path.read_bytes()
-            truncated = len(data) > 64 * 1024
-            if truncated:
-                data = data[:64 * 1024]
-            # chcp 65001 makes cmd redirection UTF-8; tolerate UTF-16 tools too.
-            if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-                decoded = data.decode("utf-16", errors="replace")
-            else:
-                decoded = data.decode("utf-8-sig", errors="replace")
-            if truncated:
-                decoded += "\n[Output truncated after 64 KiB to keep the execution report within extension storage limits.]"
-            return decoded
 
         try:
             # Keep an append-only history of commands submitted through the Bridge.
@@ -111,13 +120,13 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                     # The temp directory is still alive here; preserve partial output.
                     return {
                         "status": "timeout", "command": command,
-                        "stdout": read_capture(stdout_path),
-                        "stderr": read_capture(stderr_path),
+                        "stdout": _read_capture(stdout_path),
+                        "stderr": _read_capture(stderr_path),
                         "exit_code": None,
                         "error": "Command exceeded the 300-second limit; partial output is included where available.",
                     }
-                output = read_capture(stdout_path)
-                error_output = read_capture(stderr_path)
+                output = _read_capture(stdout_path)
+                error_output = _read_capture(stderr_path)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
 
