@@ -2,7 +2,29 @@
 import tempfile, unittest
 from pathlib import Path
 from fastapi import HTTPException
-from terminal_exec import validate_command
+from terminal_exec import validate_command, _read_capture
+
+class TerminalCaptureTests(unittest.TestCase):
+    def test_reads_utf8_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stdout.txt"
+            path.write_bytes("hello ✓".encode("utf-8"))
+            self.assertEqual(_read_capture(path), "hello ✓")
+
+    def test_reads_utf16_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stdout.txt"
+            path.write_bytes("legacy output".encode("utf-16"))
+            self.assertEqual(_read_capture(path), "legacy output")
+
+    def test_marks_truncated_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stdout.txt"
+            path.write_bytes(b"x" * (64 * 1024 + 1))
+            result = _read_capture(path)
+            self.assertTrue(result.startswith("x" * (64 * 1024)))
+            self.assertIn("Output truncated after 64 KiB", result)
+
 
 class TerminalCommandValidationTests(unittest.TestCase):
     def setUp(self):
