@@ -78,6 +78,40 @@ async function isBridgeEnabledForTab(tabId) {
   return bridgeTabStates[String(tabId)] === true;
 }
 
+const terminalResultDeliveryTails = new Map();
+
+// Persisted reports survive a missing content script, occupied composer, or
+// lost message response. Per-tab serialization makes retries duplicate-safe.
+async function deliverPendingTerminalResults(tabId) {
+  if (!Number.isInteger(tabId) || !(await isBridgeEnabledForTab(tabId))) return;
+  const previous = terminalResultDeliveryTails.get(tabId) || Promise.resolve();
+  const current = previous.catch(() => {}).then(async () => {
+    const saved = await chrome.storage.local.get("bridgePendingTerminalResults");
+    for (const [resultId, entry] of Object.entries(saved.bridgePendingTerminalResults || {})) {
+      if (Number(entry.tabId) !== tabId) continue;
+      try {
+        const delivery = await chrome.tabs.sendMessage(tabId, {
+          type: "openclaw-bridge-insert-result", report: entry.report, resultId
+        });
+        if (!delivery?.ok || !delivery?.submitted || !delivery?.confirmed) {
+          throw new Error(delivery?.error || "ChatGPT did not confirm terminal output submission.");
+        }
+        const latest = await chrome.storage.local.get("bridgePendingTerminalResults");
+        const next = { ...(latest.bridgePendingTerminalResults || {}) };
+        if (next[resultId]?.report === entry.report) delete next[resultId];
+        await chrome.storage.local.set({ bridgePendingTerminalResults: next });
+      } catch (error) {
+        console.warn("Terminal result remains queued for tab " + tabId + ":", error);
+      }
+    }
+  });
+  terminalResultDeliveryTails.set(tabId, current);
+  try { await current; }
+  finally {
+    if (terminalResultDeliveryTails.get(tabId) === current) terminalResultDeliveryTails.delete(tabId);
+  }
+}
+
 const tabOperationTails = new Map();
 const activePingSubmissions = new Map();
 // Serialize state changes per tab by chaining each operation after the prior
@@ -434,22 +468,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           "Exit code: " + (result.exit_code ?? "unknown"),
           "",
           result.stdout || "(no output)",
-          result.error ? "\nError: " + result.error : ""
-        ].join("\n");
-        // Deliver the captured terminal result into the same ChatGPT tab.
-        // The content script submits it through the existing confirmed composer flow.
-        const delivery = await chrome.tabs.sendMessage(tabId, {
-          type: "openclaw-bridge-insert-result",
-          report
+          result.error ? "\\nError: " + result.error : ""
+        ].join("\\n");
+        // Save the output before delivery: terminal closure must never discard it.
+        const resultId = crypto.randomUUID();
+        const saved = await chrome.storage.local.get("bridgePendingTerminalResults");
+        await chrome.storage.local.set({
+          bridgePendingTerminalResults: {
+            ...(saved.bridgePendingTerminalResults || {}),
+            [resultId]: { tabId, command, report, createdAt: new Date().toISOString() }
+          }
         });
-        if (!delivery?.ok || !delivery?.submitted || !delivery?.confirmed) {
-          throw new Error(delivery?.error || "ChatGPT did not confirm terminal output submission.");
-        }
-        sendResponse({ ok: true, ...result, delivery });
+        await deliverPendingTerminalResults(tabId);
+        const latest = await chrome.storage.local.get("bridgePendingTerminalResults");
+        const deliveryPending = Boolean(latest.bridgePendingTerminalResults?.[resultId]);
+        sendResponse({
+          ok: true, ...result, resultId, deliveryPending,
+          delivery: deliveryPending ? "saved-for-retry" : "submitted"
+        });
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || "Terminal execution failed." });
       }
     })();
+    return true;
+  }
+  if (message?.type === "openclaw-bridge-terminal-results-ready") {
+    const tabId = sender.tab?.id;
+    if (!Number.isInteger(tabId)) {
+      sendResponse({ ok: false, error: "Could not identify the ChatGPT tab requesting pending terminal results." });
+      return false;
+    }
+    deliverPendingTerminalResults(tabId)
+      .then(() => sendResponse({ ok: true }))
+      .catch(error => sendResponse({ ok: false, error: error.message }));
     return true;
   }
   if (message?.type === "openclaw-bridge-send-ping") {
