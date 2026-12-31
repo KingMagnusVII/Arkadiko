@@ -394,6 +394,12 @@
     }
   }
 
+  // Normalize layout-only whitespace before comparing a submitted message
+  // with the exact text that was placed in ChatGPT's composer.
+  function normalizeSubmittedText(value) {
+    return String(value || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  }
+
   function findSubmittedReport(resultId) {
     if (!resultId) return null;
     const nodes = document.querySelectorAll(
