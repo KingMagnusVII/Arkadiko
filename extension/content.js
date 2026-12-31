@@ -478,7 +478,7 @@
       return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
     }
 
-    await reportStatus("Sending execution report to ChatGPT…", "working");
+    await reportStatus("Delivery in progress — waiting for ChatGPT to confirm the report appears in the conversation…", "working");
     // Persist the attempt before clicking. If the worker dies immediately
     // afterwards, the next retry will reconcile the exact message instead of
     // blindly clicking Send again.
@@ -496,11 +496,11 @@
     await waitFor(
       () => findSubmittedReport(resultId),
       15000,
-      "Send was clicked, but the exact execution report is not visible in the conversation. It remains queued; check the chat before retrying."
+      "NOT CONFIRMED: Send was clicked, but the exact execution report is not visible in the conversation. The report remains queued and is not marked as sent. Check the chat before retrying."
     );
 
     await markTerminalReportDelivered(resultId);
-    await reportStatus("ChatGPT confirmed the execution report appears in the conversation.", "completed");
+    await reportStatus("SENT: ChatGPT confirmed the exact execution report appears in the conversation.", "completed");
     return { ok: true, submitted: true, confirmed: true };
   }
 
