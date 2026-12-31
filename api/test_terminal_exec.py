@@ -16,6 +16,9 @@ class TerminalCaptureTests(unittest.TestCase):
             self.assertNotIn("\n", script.replace("\r\n", ""))
             self.assertLess(script.index("exit-code.txt"), script.index("capture.done"))
             self.assertLess(script.index("capture.done"), script.index("pause >nul"))
+            self.assertIn("checkpoint-api-response.done", script)
+            self.assertIn("checkpoint-extension-received.done", script)
+            self.assertIn("checkpoint-chatgpt-delivered.done", script)
             self.assertTrue(script.endswith("\r\n"))
 
     def test_missing_capture_file_is_empty(self):
