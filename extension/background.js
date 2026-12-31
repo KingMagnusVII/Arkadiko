@@ -515,8 +515,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           "",
           "STDERR:",
           result.stderr || "(empty)",
-          result.error ? "\\nError: " + result.error : ""
-        ].join("\\n");
+          result.error ? "\nError: " + result.error : ""
+        ].join("\n");
         // Save the report before delivery so a closed/missing tab cannot lose it.
         const reports = await chrome.storage.local.get("bridgeTerminalReports");
         await chrome.storage.local.set({
