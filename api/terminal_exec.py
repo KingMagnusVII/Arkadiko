@@ -125,6 +125,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             "status": "completed" if completed.returncode == 0 else "failed",
             "command": command,
             "stdout": output,
+            "stderr": error_output,
             "exit_code": completed.returncode,
         }
 
