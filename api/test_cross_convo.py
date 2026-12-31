@@ -282,6 +282,45 @@ class CrossConvoReservationTests(unittest.TestCase):
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone())
 
+    def test_profile_close_removes_completed_dedup_tombstones_after_tab_id_changes(self):
+        # A completed ping has no queue row, only its dedup tombstone. The
+        # browser tab ID may have changed, so cleanup must also match profile.
+        self.db.execute(
+            """INSERT INTO cross_convo_dedup(
+                message_id, source_tab_id, target_tab_id,
+                source_profile_name, target_profile_name, message, created_at
+            ) VALUES ('completed-old-tab', 11, 22, 'Main', 'Magnus', 'hello', ?)""",
+            (utc_now(),),
+        )
+        self.db.commit()
+
+        clear_queue = self._endpoint("/v1/cross-convo/queue")
+        result = clear_queue(tab_id=99, profile_name="Magnus")
+
+        self.assertEqual(result["deleted_count"], 0)
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_dedup WHERE message_id='completed-old-tab'"
+        ).fetchone())
+
+    def test_schema_migrates_legacy_dedup_profile_columns(self):
+        legacy = sqlite3.connect(":memory:")
+        legacy.row_factory = sqlite3.Row
+        legacy.execute(
+            """CREATE TABLE cross_convo_dedup (
+                message_id TEXT PRIMARY KEY,
+                source_tab_id INTEGER NOT NULL,
+                target_tab_id INTEGER NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )"""
+        )
+        ensure_cross_convo_schema(legacy)
+        columns = {
+            row["name"] for row in legacy.execute("PRAGMA table_info(cross_convo_dedup)")
+        }
+        self.assertTrue({"source_profile_name", "target_profile_name"}.issubset(columns))
+        legacy.close()
+
     def test_schema_migrates_reserved_at_column(self):
         columns = {
             row["name"]
