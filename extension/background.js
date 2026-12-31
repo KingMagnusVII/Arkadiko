@@ -165,7 +165,7 @@ async function deliverPendingTerminalResults(tabId) {
     for (const [resultId, entry] of Object.entries(saved.bridgePendingTerminalResults || {})) {
       if (Number(entry.tabId) !== tabId) continue;
       try {
-        await updateTerminalProgress(tabId, "sending", "Sending execution report to ChatGPT…");
+        await updateTerminalProgress(tabId, "sending", "Delivery in progress — waiting for ChatGPT to confirm the report appears in the conversation…");
         const delivery = await sendTerminalResultToTab(tabId, {
           type: "openclaw-bridge-insert-result", report: entry.report, resultId
         });
@@ -179,7 +179,7 @@ async function deliverPendingTerminalResults(tabId) {
         });
         await updateTerminalProgress(tabId, "submitted", "ChatGPT confirmed the execution report was sent.", "completed");
       } catch (error) {
-        await updateTerminalProgress(tabId, "waiting", "Execution report saved; waiting to send to ChatGPT: " + error.message, "error");
+        await updateTerminalProgress(tabId, "waiting", "NOT CONFIRMED: execution report is still saved in the extension queue. It has not been marked as sent. " + error.message, "error");
         console.warn("Terminal result remains queued for tab " + tabId + ":", error);
       }
     }
