@@ -1148,10 +1148,22 @@
           completedExecs.add(key);
           execProcessed.set(node, completedExecs);
           execHistoricalSignatures.add(signature);
-          const result = await chrome.runtime.sendMessage({
-            type: "openclaw-bridge-terminal-exec",
-            command
-          });
+          let result;
+          try {
+            result = await chrome.runtime.sendMessage({
+              type: "openclaw-bridge-terminal-exec",
+              command
+            });
+          } catch (error) {
+            // The worker may have executed the command before its response channel
+            // disconnected. Do not retry automatically: that could run it twice.
+            await reportStatus(
+              "Terminal command outcome is unknown: " + error.message +
+              " The dispatch is held to prevent accidental duplicate execution.",
+              "error"
+            );
+            continue;
+          }
           // The background worker owns terminal progress and report-delivery status.
           // A successful response means execution finished and the result was captured;
           // it does not necessarily mean the report was delivered to ChatGPT. In
@@ -1159,7 +1171,7 @@
           // "Started command" message here.
           if (!result || result.ok !== true) {
             await reportStatus(
-              "Terminal command failed: " + (result?.error || "The extension did not receive a response."),
+              "Terminal command failed: " + (result?.error || "The extension returned no result."),
               "error"
             );
           }
