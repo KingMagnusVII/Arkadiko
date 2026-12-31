@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -92,7 +93,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             raise HTTPException(status_code=500, detail="PowerShell could not be found.")
 
         if script is not None:
-            python = os.path.abspath(os.sys.executable)
+            python = os.path.abspath(sys.executable)
             command = "& " + _ps_quote(python) + " " + _ps_quote(str(script))
         elif parts[0].lower() in {"pwd", "ls", "dir", "get-location", "get-childitem"}:
             fixed = {
@@ -104,7 +105,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             }
             command = fixed[parts[0].lower()]
         elif parts[0].lower() in {"python", "py"}:
-            command = "& " + _ps_quote(os.sys.executable) + " --version"
+            command = "& " + _ps_quote(sys.executable) + " --version"
         elif parts[0].lower() in {"node", "npm", "git"}:
             executable = shutil.which(parts[0]) or shutil.which(parts[0] + ".cmd")
             if not executable:
