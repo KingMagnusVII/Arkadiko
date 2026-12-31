@@ -74,7 +74,7 @@ def _read_capture(path: Path) -> str:
 
 def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path) -> str:
     """Build a BOM-free batch file that captures output, then leaves the console open."""
-    return "\\r\\n".join([
+    return "\r\n".join([
         "@echo off",
         "chcp 65001 >nul",
         f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
