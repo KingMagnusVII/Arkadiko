@@ -187,23 +187,22 @@ The extension queues each message in the local API's SQLite database. Each recip
 
 Cross-chat pings obey the OpenClaw Bridge Open/Close switch independently for each tab. The sender's Bridge must be open for its `$ping` marker to be detected and queued; the recipient's Bridge must be open before its inbox can be read or a queued message delivered. Closing either tab's Bridge deletes all still-queued pings associated with that tab, whether it sent them or was due to receive them. Already delivered messages are retained. The popup reports how many queued messages were cleared; if the local API is unavailable, the Bridge still closes but the popup reports that queue cleanup could not be completed. Both tabs must be open with the extension active, have distinct saved profile names, and use the same running local API with a configured Bridge token. The API normally runs at `http://127.0.0.1:8765`. The extension does not grant one ChatGPT page direct access to another; the local API acts as the shared message queue.
 
-## Approved local terminal commands
+## Local terminal execution
 
 A new assistant response can request a separate local terminal with the explicit marker:
 
 ```text
-$exec$python hello.py$/exec$
+$exec$git pull$/exec$
 ```
 
 The content script detects only new assistant turns while the Bridge is open. Commands are sent automatically to the authenticated loopback API without a browser confirmation prompt. Accepted commands open a separate PowerShell window and do not go through OpenClaw.
 
-Python execution is limited to a single `.py` file that exists inside the configured `OPENCLAW_WORKSPACE`; script arguments and paths outside that workspace are rejected. There is no per-command confirmation, so only place scripts you trust in that workspace and use the marker with care. Other supported commands are limited to basic location/listing commands, version checks, and read-only Git commands (`status`, `log`, `diff`, `show`). Shell operators and command chaining are rejected.
+The terminal uses a **denylist** rather than a fixed command allowlist, so ordinary executables on PATH can be run, including Git operations such as `git pull`. It blocks known destructive/system-administration commands, shell launchers, inline interpreter execution, selected destructive Git subcommands, and shell operators/chaining. Python script execution remains limited to one existing `.py` file inside the configured `OPENCLAW_WORKSPACE`; extra script arguments and paths outside that workspace are rejected.
 
-The endpoint is `POST /v1/terminal/execute` and requires the same Bridge bearer token as the other protected API routes. This feature is independent of `$OpenClaw$...$/OpenClaw# OpenClaw ChatGPT Bridge
+**Important:** a denylist is not a security sandbox and cannot anticipate every dangerous executable, option, alias, or program behavior. Commands run automatically without per-command browser confirmation and inherit the API process user's Windows permissions. Use only trusted assistant output and understand commands before enabling this feature.
 
-A local-first bridge that lets a user arm automatic, explicitly marked task handoffs from ChatGPT to OpenClaw running on Windows, then returns execution reports to the same conversation.
+The endpoint is `POST /v1/terminal/execute` and requires the same Bridge bearer token as the other protected API routes. This feature is independent of `$OpenClaw$...$/OpenClaw$` task handoff.
 
-> Status: early implementation (v0.4). The extension popup contains the Run/Stop controls; no controls are injected into the ChatGPT page. Automation is stopped by default. When the user opens the bridge, only complete assistant messages containing `$OpenClaw$ ... $/OpenClaw$` blocks are handed to the local agent.
 ## Intended workflow
 
 1. ChatGPT helps prepare a task.
