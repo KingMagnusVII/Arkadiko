@@ -55,6 +55,23 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
 
+        def read_capture(path: Path) -> str:
+            """Decode bounded console output and make truncation explicit."""
+            if not path.exists():
+                return ""
+            data = path.read_bytes()
+            truncated = len(data) > 64 * 1024
+            if truncated:
+                data = data[:64 * 1024]
+            # chcp 65001 makes cmd redirection UTF-8; tolerate UTF-16 tools too.
+            if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+                decoded = data.decode("utf-16", errors="replace")
+            else:
+                decoded = data.decode("utf-8-sig", errors="replace")
+            if truncated:
+                decoded += "\n[Output truncated after 64 KiB to keep the execution report within extension storage limits.]"
+            return decoded
+
         try:
             # Keep an append-only history of commands submitted through the Bridge.
             # Commands must be single-line (validated above), so each entry stays readable.
@@ -63,39 +80,44 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
                 history.write(f"{timestamp} | {command}\n")
 
-            # A short batch wrapper captures the command output, then displays
-            # that captured output in the visible console before it closes.
+            # Capture streams separately so the report can distinguish normal output
+            # from errors. Read timeout output before TemporaryDirectory cleans it up.
             with tempfile.TemporaryDirectory(prefix="openclaw-terminal-") as temp_dir:
-                output_path = Path(temp_dir) / "output.txt"
-                script_path = Path(temp_dir) / "run-command.cmd"
+                temp_path = Path(temp_dir)
+                stdout_path = temp_path / "stdout.txt"
+                stderr_path = temp_path / "stderr.txt"
+                script_path = temp_path / "run-command.cmd"
                 script = "\r\n".join([
                     "@echo off",
                     "chcp 65001 >nul",
-                    f'({command}) > "{output_path}" 2>&1',
+                    f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
                     'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
-                    f'type "{output_path}"',
+                    f'type "{stdout_path}"',
+                    f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
                     "timeout /t 2 >nul",
                     "exit /b %OPENCLAW_EXIT%",
                     "",
                 ])
                 script_path.write_text(script, encoding="utf-8-sig")
-                completed = subprocess.run(
-                    [cmd, "/d", "/c", str(script_path)],
-                    cwd=str(workspace),
-                    creationflags=subprocess.CREATE_NEW_CONSOLE,
-                    timeout=300,
-                    close_fds=True,
-                )
-                output = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else ""
-        except subprocess.TimeoutExpired:
-            output = ""
-            try:
-                if output_path.exists():
-                    output = output_path.read_text(encoding="utf-8", errors="replace")
-            except (OSError, UnboundLocalError):
-                pass
-            return {"status": "timeout", "command": command, "stdout": output,
-                    "exit_code": None, "error": "Command exceeded the 300-second limit."}
+                try:
+                    completed = subprocess.run(
+                        [cmd, "/d", "/c", str(script_path)],
+                        cwd=str(workspace),
+                        creationflags=subprocess.CREATE_NEW_CONSOLE,
+                        timeout=300,
+                        close_fds=True,
+                    )
+                except subprocess.TimeoutExpired:
+                    # The temp directory is still alive here; preserve partial output.
+                    return {
+                        "status": "timeout", "command": command,
+                        "stdout": read_capture(stdout_path),
+                        "stderr": read_capture(stderr_path),
+                        "exit_code": None,
+                        "error": "Command exceeded the 300-second limit; partial output is included where available.",
+                    }
+                output = read_capture(stdout_path)
+                error_output = read_capture(stderr_path)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
 
