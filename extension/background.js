@@ -561,10 +561,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // exact user turn even if the service worker restarts after Send.
         const resultId = crypto.randomUUID();
         const report = [
-          "Terminal execution " + result.status + ".",
           "Command: " + command,
           "Execution ID: " + resultId,
-          "Exit code: " + (result.exit_code ?? "unknown"),
           "",
           "STDOUT:",
           result.stdout || "(no output)",
