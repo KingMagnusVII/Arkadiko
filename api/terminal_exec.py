@@ -43,14 +43,15 @@ def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
     return value, None
 
 def _build_cmd_command_line(cmd: str, command: str) -> str:
-    """Build a raw Windows command line so cmd.exe receives shell text unchanged."""
-    return f'"{cmd}" /d /k {command}'
+    """Build raw shell text so cmd.exe receives quoted paths and operators unchanged."""
+    return f'"{cmd}" /d /c {command}'
 
 
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
-    @router.post("/execute", dependencies=[Depends(require_token)], status_code=202)
-    def execute_terminal_command(body: TerminalExecRequest) -> dict[str, str]:
+
+    @router.post("/execute", dependencies=[Depends(require_token)])
+    def execute_terminal_command(body: TerminalExecRequest) -> dict[str, object]:
         command, _ = validate_command(body.command, workspace)
         if os.name != "nt":
             raise HTTPException(status_code=501, detail="Separate Windows terminals are only supported on Windows.")
@@ -58,14 +59,36 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
         try:
-            # Pass the command as raw text after /k. A list of arguments makes
-            # Python quote the whole command for CreateProcess, which cmd.exe
-            # can misparse when the command itself contains quoted paths and
-            # shell operators such as: cd "C:\\path with spaces" && git pull.
+            # Keep a visible console window, capture its output for ChatGPT, and
+            # use /c so the window closes as soon as the command has finished.
             command_line = _build_cmd_command_line(cmd, command)
-            subprocess.Popen(command_line, executable=cmd, cwd=str(workspace),
-                             creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+            completed = subprocess.run(
+                command_line,
+                executable=cmd,
+                cwd=str(workspace),
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=300,
+                close_fds=True,
+            )
+        except subprocess.TimeoutExpired as exc:
+            output = exc.stdout or ""
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", errors="replace")
+            return {"status": "timeout", "command": command, "stdout": output,
+                    "exit_code": None, "error": "Command exceeded the 300-second limit."}
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
-        return {"status": "started", "command": command}
+
+        return {
+            "status": "completed" if completed.returncode == 0 else "failed",
+            "command": command,
+            "stdout": completed.stdout or "",
+            "exit_code": completed.returncode,
+        }
+
     return router
