@@ -28,6 +28,7 @@ from profile_system import (
     ensure_profile_schema,
 )
 from cross_convo import create_cross_convo_router, ensure_cross_convo_schema
+from terminal_exec import create_terminal_exec_router
 
 
 # ---------------------------------------------------------------------------
@@ -443,6 +444,7 @@ async def submit_task(body: TaskRequest) -> dict[str, str]:
 # Feature routers share the same DB connection factory and authentication check.
 app.include_router(create_profile_router(db_connection, task_record, require_token))
 app.include_router(create_cross_convo_router(db_connection, require_token))
+app.include_router(create_terminal_exec_router(require_token, WORKSPACE))
 
 
 # ---------------------------------------------------------------------------
