@@ -227,6 +227,16 @@
     await chrome.storage.local.set({ bridgeLastStatus: { message, kind, ...extra } });
   }
 
+  // Ping reporting is best-effort: a storage/status failure must not block
+  // independent terminal execution found in the same assistant response.
+  async function reportPingStatus(message, kind = "error") {
+    try {
+      await reportStatus(message, kind);
+    } catch (error) {
+      console.warn("Could not report ping status:", error);
+    }
+  }
+
   // Wait for this tab's saved state before applying popup commands. This avoids
   // acknowledging an open/close request before it has actually been persisted.
   async function setEnabled(next) {
@@ -1158,7 +1168,13 @@
           const signature = getPingSignature(node, key, turnText);
           if (processed.has(key) || pingHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
-          const requestId = await getPingRequestId(node, key, turnText);
+          let requestId;
+          try {
+            requestId = await getPingRequestId(node, key, turnText);
+          } catch (error) {
+            await reportPingStatus("Could not prepare ping to " + ping.targetName + ": " + error.message);
+            continue;
+          }
           // The Bridge may have been closed while the request ID was computed.
           if (!stateReady || !enabled) break;
           let result;
@@ -1172,24 +1188,22 @@
           } catch (error) {
             // A ping transport failure must not abort this assistant turn's
             // independent $exec$ dispatch later in the same processing pass.
-            try {
-              await reportStatus(
-                "Could not queue ping to " + ping.targetName + ": " + error.message,
-                "error"
-              );
-            } catch (statusError) {
-              console.warn("Could not report ping dispatch failure:", statusError);
-            }
+            await reportPingStatus(
+              "Could not queue ping to " + ping.targetName + ": " + error.message
+            );
             continue;
           }
           if (result?.ok) {
             processed.add(key);
             pingProcessed.set(node, processed);
             pingHistoricalSignatures.add(signature);
-            await reportStatus("Ping queued for " + result.targetName + " (message " + result.message_id + ").", "queued");
+            await reportPingStatus(
+              "Ping queued for " + result.targetName + " (message " + result.message_id + ").",
+              "queued"
+            );
           } else {
-            await reportStatus("Could not queue ping to " + ping.targetName + ": " +
-              (result?.error || "Unknown error."), "error");
+            await reportPingStatus("Could not queue ping to " + ping.targetName + ": " +
+              (result?.error || "Unknown error."));
           }
         }
 
