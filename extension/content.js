@@ -221,6 +221,9 @@
   }
 
   async function reportStatus(message, kind = "neutral", extra = {}) {
+    // Delivery reconciliation details stay internal; they are noisy and can
+    // remain pending while ChatGPT's conversation DOM is still updating.
+    if (/^(Delivery in progress|NOT CONFIRMED:)/i.test(String(message || ""))) return;
     await chrome.storage.local.set({ bridgeLastStatus: { message, kind, ...extra } });
   }
 
