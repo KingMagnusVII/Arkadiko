@@ -670,19 +670,7 @@
         '[data-message-author-role="user"],[data-conversation-role="user"]'
       ));
       send.click();
-      // Do not consume the durable queue row merely because the Send button was
-      // clicked. Require a new user turn with the exact submitted text; an older
-      // identical ping in the conversation is not delivery confirmation.
-      await waitFor(() => {
-        const submitted = document.querySelectorAll(
-          '[data-message-author-role="user"],[data-conversation-role="user"]'
-        );
-        return Array.from(submitted).find(node =>
-          !priorUserTurns.has(node) &&
-          normalizeSubmittedText(node.innerText || node.textContent || "") ===
-          normalizeSubmittedText(messageText)
-        ) || null;
-      }, 15000, "NOT CONFIRMED: Send was clicked, but a new user turn containing the exact ping is not visible. The ping remains queued for review; check the chat before retrying.");
+      // Send pings immediately; do not wait for DOM reconciliation or manual review.
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
@@ -742,7 +730,6 @@
   // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
   // an unfinished draft leave messages queued for a later poll.
   let pingInboxPollInProgress = false;
-  const reportedUncertainPingIds = new Set();
   async function pollPingInbox() {
     if (!stateReady || !enabled || !historyHydrationReady || pingInboxPollInProgress || generationActive()) return;
     pingInboxPollInProgress = true;
@@ -762,21 +749,6 @@
       });
       if (!inboxResult?.ok) {
         throw new Error(inboxResult?.error || "The extension could not retrieve this tab's inbox.");
-      }
-      const uncertainResult = await chrome.runtime.sendMessage({
-        type: "openclaw-bridge-get-uncertain-pings",
-        tabId: identity.tabId,
-        bridgeEnabled: enabled
-      });
-      if (uncertainResult?.ok) {
-        for (const item of uncertainResult.messages || []) {
-          if (reportedUncertainPingIds.has(item.message_id)) continue;
-          reportedUncertainPingIds.add(item.message_id);
-          await reportStatus(
-            "Ping delivery outcome is uncertain for message " + item.message_id +
-            ". Check the conversation before manually retrying it.", "error"
-          );
-        }
       }
       const inbox = inboxResult.messages || [];
       for (const item of inbox) {
