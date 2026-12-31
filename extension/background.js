@@ -109,18 +109,6 @@ async function updateTerminalProgress(tabId, stage, message, kind = "working") {
   });
   await chrome.storage.local.set({ bridgeLastStatus: { message, kind, tabId, stage } });
 }
-async function reportTerminalCheckpoint(executionId, stage) {
-  try {
-    await apiRequest("/v1/terminal/progress", {
-      method: "POST",
-      body: JSON.stringify({ execution_id: executionId, stage })
-    });
-  } catch (error) {
-    // A diagnostic checkpoint must never prevent the actual report delivery.
-    console.warn("Could not print terminal checkpoint " + stage + ":", error);
-  }
-}
-
 async function beginTerminalProgress(tabId, command) {
   await withStorageMutation("bridgeTerminalProgress", all => ({
     ...(all || {}),
@@ -547,9 +535,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           method: "POST",
           body: JSON.stringify({ command })
         });
-        // Mark receipt immediately after the API responds, before report formatting
-        // or storage writes, so the timeline distinguishes execution from capture.
-        await reportTerminalCheckpoint(result.execution_id, "extension_received");
         await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
         if (!result || typeof result !== "object" ||
             typeof result.status !== "string" ||
@@ -584,9 +569,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await deliverPendingTerminalResults(tabId);
         const latest = await chrome.storage.local.get("bridgePendingTerminalResults");
         const deliveryPending = Boolean(latest.bridgePendingTerminalResults?.[resultId]);
-        if (!deliveryPending) {
-          await reportTerminalCheckpoint(result.execution_id, "chatgpt_delivered");
-        }
         sendResponse({
           ok: true, ...result, resultId, deliveryPending,
           delivery: deliveryPending ? "saved-for-retry" : "submitted"
