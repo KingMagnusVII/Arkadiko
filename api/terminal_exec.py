@@ -10,7 +10,8 @@ from process_utils import terminate_process_tree
 class TerminalExecRequest(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
 
-# Explicit command denylist; names are compared case-insensitively.
+# Best-effort guardrail only; this denylist is not a security sandbox.
+# Commands still execute with the API user's Windows permissions.
 DENIED_COMMANDS = {
     "mkfs", "format", "mount", "umount", "fdisk", "dd", "parted",
     "diskpart", "sudo", "su", "passwd", "adduser", "useradd", "usermod",
