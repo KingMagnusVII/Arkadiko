@@ -1161,12 +1161,27 @@
           const requestId = await getPingRequestId(node, key, turnText);
           // The Bridge may have been closed while the request ID was computed.
           if (!stateReady || !enabled) break;
-          const result = await chrome.runtime.sendMessage({
-            type: "openclaw-bridge-send-ping",
-            targetName: ping.targetName,
-            message: ping.message,
-            requestId
-          });
+          let result;
+          try {
+            result = await chrome.runtime.sendMessage({
+              type: "openclaw-bridge-send-ping",
+              targetName: ping.targetName,
+              message: ping.message,
+              requestId
+            });
+          } catch (error) {
+            // A ping transport failure must not abort this assistant turn's
+            // independent $exec$ dispatch later in the same processing pass.
+            try {
+              await reportStatus(
+                "Could not queue ping to " + ping.targetName + ": " + error.message,
+                "error"
+              );
+            } catch (statusError) {
+              console.warn("Could not report ping dispatch failure:", statusError);
+            }
+            continue;
+          }
           if (result?.ok) {
             processed.add(key);
             pingProcessed.set(node, processed);
