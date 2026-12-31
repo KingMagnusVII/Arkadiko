@@ -28,7 +28,7 @@ def _command_name(segment: str) -> str | None:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Command quoting is invalid.") from exc
     if not parts: return None
-    name = parts[0].strip('"\\'').casefold().replace("\\", "/")
+    name = parts[0].strip("\\\"'").casefold().replace("\\\\", "/")
     return name.rsplit("/", 1)[-1]
 
 def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
