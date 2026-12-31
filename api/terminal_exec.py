@@ -75,7 +75,7 @@ def _read_capture(path: Path) -> str:
 
 
 def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path) -> str:
-    """Build a BOM-free batch file that captures output, then leaves the console open."""
+    """Build a BOM-free batch file that captures output and exits automatically."""
     return "\r\n".join([
         "@echo off",
         "chcp 65001 >nul",
@@ -86,9 +86,6 @@ def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, e
         f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
         # The marker follows both stream files and the exit-code file.
         f'echo captured> "{captured_path}"',
-        "echo.",
-        "echo Terminal is being kept open. Press any key to close it.",
-        "pause >nul",
         "exit /b %OPENCLAW_EXIT%",
         "",
     ])
@@ -121,8 +118,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
                 history.write(f"{timestamp} | {command}\n")
 
-            # Capture output before the visible console pauses, so the API can
-            # return the report without waiting for the user to close the window.
+            # Capture output before the batch file exits and closes its console.
             temp_path = Path(tempfile.mkdtemp(prefix="openclaw-terminal-"))
             stdout_path = temp_path / "stdout.txt"
             stderr_path = temp_path / "stderr.txt"
