@@ -1,6 +1,7 @@
 """Run tagged commands in a separate local Windows terminal."""
 from __future__ import annotations
 import os, re, shlex, shutil, subprocess, tempfile
+from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -55,6 +56,13 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
 
         try:
+            # Keep an append-only history of commands submitted through the Bridge.
+            # Commands must be single-line (validated above), so each entry stays readable.
+            history_path = workspace / "openclaw_commands.txt"
+            with history_path.open("a", encoding="utf-8", newline="\\n") as history:
+                timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+                history.write(f"{timestamp} | {command}\\n")
+
             # A short batch wrapper captures the command output, then displays
             # that captured output in the visible console before it closes.
             with tempfile.TemporaryDirectory(prefix="openclaw-terminal-") as temp_dir:
@@ -66,8 +74,6 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                     f'({command}) > "{output_path}" 2>&1',
                     'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
                     f'type "{output_path}"',
-                    "echo.",
-                    "echo Exit code: %OPENCLAW_EXIT%",
                     "timeout /t 2 >nul",
                     "exit /b %OPENCLAW_EXIT%",
                     "",
