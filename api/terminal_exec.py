@@ -1,6 +1,6 @@
 """Run tagged commands in a separate local Windows terminal."""
 from __future__ import annotations
-import os, re, shlex, shutil, subprocess
+import os, re, shlex, shutil, subprocess, tempfile
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -42,11 +42,6 @@ def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
             raise HTTPException(status_code=403, detail=f"{name} is blocked by the terminal denylist.")
     return value, None
 
-def _build_cmd_command_line(cmd: str, command: str) -> str:
-    """Build raw shell text so cmd.exe receives quoted paths and operators unchanged."""
-    return f'"{cmd}" /d /c {command}'
-
-
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
 
@@ -58,27 +53,41 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         cmd = shutil.which("cmd.exe") or shutil.which("cmd")
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
+
         try:
-            # Keep a visible console window, capture its output for ChatGPT, and
-            # use /c so the window closes as soon as the command has finished.
-            command_line = _build_cmd_command_line(cmd, command)
-            completed = subprocess.run(
-                command_line,
-                executable=cmd,
-                cwd=str(workspace),
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=300,
-                close_fds=True,
-            )
-        except subprocess.TimeoutExpired as exc:
-            output = exc.stdout or ""
-            if isinstance(output, bytes):
-                output = output.decode("utf-8", errors="replace")
+            # A short batch wrapper captures the command output, then displays
+            # that captured output in the visible console before it closes.
+            with tempfile.TemporaryDirectory(prefix="openclaw-terminal-") as temp_dir:
+                output_path = Path(temp_dir) / "output.txt"
+                script_path = Path(temp_dir) / "run-command.cmd"
+                script = "\r\n".join([
+                    "@echo off",
+                    "chcp 65001 >nul",
+                    f'({command}) > "{output_path}" 2>&1',
+                    'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
+                    f'type "{output_path}"',
+                    "echo.",
+                    "echo Exit code: %OPENCLAW_EXIT%",
+                    "timeout /t 2 >nul",
+                    "exit /b %OPENCLAW_EXIT%",
+                    "",
+                ])
+                script_path.write_text(script, encoding="utf-8-sig")
+                completed = subprocess.run(
+                    [cmd, "/d", "/c", str(script_path)],
+                    cwd=str(workspace),
+                    creationflags=subprocess.CREATE_NEW_CONSOLE,
+                    timeout=300,
+                    close_fds=True,
+                )
+                output = output_path.read_text(encoding="utf-8", errors="replace") if output_path.exists() else ""
+        except subprocess.TimeoutExpired:
+            output = ""
+            try:
+                if output_path.exists():
+                    output = output_path.read_text(encoding="utf-8", errors="replace")
+            except (OSError, UnboundLocalError):
+                pass
             return {"status": "timeout", "command": command, "stdout": output,
                     "exit_code": None, "error": "Command exceeded the 300-second limit."}
         except OSError as exc:
@@ -87,8 +96,9 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         return {
             "status": "completed" if completed.returncode == 0 else "failed",
             "command": command,
-            "stdout": completed.stdout or "",
+            "stdout": output,
             "exit_code": completed.returncode,
         }
+
 
     return router
