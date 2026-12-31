@@ -1014,9 +1014,9 @@
           }
         }
 
-        // Run only newly observed $exec$ blocks. The confirmation is shown for
-        // each command, and the key is recorded before dispatch to avoid a retry
-        // launching a second terminal if the response is lost.
+        // Run newly observed $exec$ blocks without a browser prompt. The API still
+        // enforces its command allowlist and workspace boundary. Record the key
+        // before dispatch so a lost response cannot trigger a duplicate terminal.
         const execs = extractExecCommands(turnText);
         const completedExecs = execProcessed.get(node) || new Set();
         for (let index = 0; index < execs.length; index += 1) {
@@ -1025,8 +1025,7 @@
           const signature = getPingSignature(node, key, turnText);
           if (completedExecs.has(key) || execHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
-          if (!window.confirm("Allow this command in a new local terminal?\n\n" + command)) {
-            completedExecs.add(key);
+          completedExecs.add(key);
             execProcessed.set(node, completedExecs);
             execHistoricalSignatures.add(signature);
             await reportStatus("Terminal command cancelled by user.", "neutral");
