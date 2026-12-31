@@ -1026,12 +1026,6 @@
           if (completedExecs.has(key) || execHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
           completedExecs.add(key);
-            execProcessed.set(node, completedExecs);
-            execHistoricalSignatures.add(signature);
-            await reportStatus("Terminal command cancelled by user.", "neutral");
-            continue;
-          }
-          completedExecs.add(key);
           execProcessed.set(node, completedExecs);
           execHistoricalSignatures.add(signature);
           const result = await chrome.runtime.sendMessage({
