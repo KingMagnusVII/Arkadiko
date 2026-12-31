@@ -932,6 +932,11 @@
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
   const execProcessed = new WeakMap();
+  // Retry only failures known to have happened before the API request. Bound
+  // retries and space them out so a rejected command cannot create a tight loop.
+  const execRetryState = new WeakMap();
+  const EXEC_RETRY_LIMIT = 3;
+  const EXEC_RETRY_DELAY_MS = 5000;
   // Prefer ChatGPT's persistent message/turn identifiers. Identical assistant
   // text can legitimately occur in separate turns, so text alone is not identity.
   // The position-plus-text fallback is used only by layouts that expose no ID.
@@ -1145,9 +1150,11 @@
           const signature = getPingSignature(node, key, turnText);
           if (completedExecs.has(key) || execHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
+          const retryStates = execRetryState.get(node) || new Map();
+          const retryState = retryStates.get(key) || { count: 0, nextAt: 0 };
+          if (Date.now() < retryState.nextAt) continue;
           completedExecs.add(key);
           execProcessed.set(node, completedExecs);
-          execHistoricalSignatures.add(signature);
           let result;
           try {
             result = await chrome.runtime.sendMessage({
@@ -1170,10 +1177,39 @@
           // particular, deliveryPending=true must not be overwritten by a generic
           // "Started command" message here.
           if (!result || result.ok !== true) {
-            await reportStatus(
-              "Terminal command failed: " + (result?.error || "The extension returned no result."),
-              "error"
-            );
+            const detail = result?.error || "The extension returned no result.";
+            if (result?.safeToRetry === true) {
+              const count = retryState.count + 1;
+              if (count < EXEC_RETRY_LIMIT) {
+                retryStates.set(key, { count, nextAt: Date.now() + EXEC_RETRY_DELAY_MS });
+                execRetryState.set(node, retryStates);
+                completedExecs.delete(key);
+                await reportStatus(
+                  "Terminal command was rejected before execution: " + detail +
+                  " A safe retry is scheduled (" + (count + 1) + "/" + EXEC_RETRY_LIMIT + ").",
+                  "error"
+                );
+              } else {
+                completedExecs.add(key);
+                execHistoricalSignatures.add(signature);
+                await reportStatus(
+                  "Terminal command was rejected before execution after " + EXEC_RETRY_LIMIT +
+                  " attempts: " + detail + " Edit the command in a new assistant turn before retrying.",
+                  "error"
+                );
+              }
+            } else {
+              // An API request was attempted; preserve the at-most-once guard
+              // because the server may have run the command before the response failed.
+              completedExecs.add(key);
+              execHistoricalSignatures.add(signature);
+              await reportStatus("Terminal command outcome is uncertain: " + detail +
+                " The dispatch is held to prevent accidental duplicate execution.", "error");
+            }
+          } else {
+            execHistoricalSignatures.add(signature);
+            retryStates.delete(key);
+            execRetryState.set(node, retryStates);
           }
         }
       } finally {
