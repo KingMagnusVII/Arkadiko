@@ -79,28 +79,45 @@ async function isBridgeEnabledForTab(tabId) {
 }
 
 const terminalResultDeliveryTails = new Map();
+// Serialize read-modify-write updates to each shared storage record. Chrome
+// storage has no compare-and-swap, so concurrent tab writes otherwise lose data.
+const storageMutationTails = new Map();
+function withStorageMutation(key, mutate) {
+  const previous = storageMutationTails.get(key) || Promise.resolve();
+  const current = previous.catch(() => {}).then(async () => {
+    const saved = await chrome.storage.local.get(key);
+    const next = await mutate(saved[key]);
+    await chrome.storage.local.set({ [key]: next });
+    return next;
+  });
+  storageMutationTails.set(key, current);
+  return current.finally(() => {
+    if (storageMutationTails.get(key) === current) storageMutationTails.delete(key);
+  });
+}
 
 // Persist a tab-scoped timeline so the popup can show each handoff stage.
 async function updateTerminalProgress(tabId, stage, message, kind = "working") {
   const key = String(tabId);
-  const saved = await chrome.storage.local.get("bridgeTerminalProgress");
-  const all = saved.bridgeTerminalProgress || {};
-  const current = all[key] || { steps: [] };
-  const steps = [...(current.steps || []), { stage, message, kind, at: new Date().toISOString() }].slice(-8);
-  await chrome.storage.local.set({
-    bridgeTerminalProgress: { ...all, [key]: {
+  await withStorageMutation("bridgeTerminalProgress", all => {
+    all = all || {};
+    const current = all[key] || { steps: [] };
+    const steps = [...(current.steps || []), { stage, message, kind, at: new Date().toISOString() }].slice(-8);
+    return { ...all, [key]: {
       command: current.command || "", steps, stage, updatedAt: new Date().toISOString()
-    }},
-    bridgeLastStatus: { message, kind, tabId, stage }
+    }};
   });
+  await chrome.storage.local.set({ bridgeLastStatus: { message, kind, tabId, stage } });
 }
 async function beginTerminalProgress(tabId, command) {
-  const saved = await chrome.storage.local.get("bridgeTerminalProgress");
-  await chrome.storage.local.set({
-    bridgeTerminalProgress: { ...(saved.bridgeTerminalProgress || {}), [String(tabId)]: {
+  await withStorageMutation("bridgeTerminalProgress", all => ({
+    ...(all || {}),
+    [String(tabId)]: {
       command, stage: "processing", updatedAt: new Date().toISOString(),
       steps: [{ stage: "processing", message: "Processing terminal request", kind: "working", at: new Date().toISOString() }]
-    }},
+    }
+  }));
+  await chrome.storage.local.set({
     bridgeLastStatus: { message: "Processing terminal request…", kind: "working", tabId, stage: "processing" }
   });
 }
@@ -122,10 +139,11 @@ async function deliverPendingTerminalResults(tabId) {
         if (!delivery?.ok || !delivery?.submitted || !delivery?.confirmed) {
           throw new Error(delivery?.error || "ChatGPT did not confirm terminal output submission.");
         }
-        const latest = await chrome.storage.local.get("bridgePendingTerminalResults");
-        const next = { ...(latest.bridgePendingTerminalResults || {}) };
-        if (next[resultId]?.report === entry.report) delete next[resultId];
-        await chrome.storage.local.set({ bridgePendingTerminalResults: next });
+        await withStorageMutation("bridgePendingTerminalResults", pending => {
+          const next = { ...(pending || {}) };
+          if (next[resultId]?.report === entry.report) delete next[resultId];
+          return next;
+        });
         await updateTerminalProgress(tabId, "submitted", "ChatGPT confirmed the execution report was sent.", "completed");
       } catch (error) {
         await updateTerminalProgress(tabId, "waiting", "Execution report saved; waiting to send to ChatGPT: " + error.message, "error");
@@ -480,6 +498,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message?.type === "openclaw-bridge-terminal-exec") {
     (async () => {
+      let apiRequestStarted = false;
       try {
         const tabId = sender.tab?.id;
         const command = String(message.command || "").trim();
@@ -488,6 +507,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!command) throw new Error("A terminal command is required.");
         await beginTerminalProgress(tabId, command);
         await updateTerminalProgress(tabId, "executing", "Executing command in the local terminal…");
+        apiRequestStarted = true;
         const result = await apiRequest("/v1/terminal/execute", {
           method: "POST",
           body: JSON.stringify({ command })
@@ -518,20 +538,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           result.error ? "\nError: " + result.error : ""
         ].join("\n");
         // Save the report before delivery so a closed/missing tab cannot lose it.
-        const reports = await chrome.storage.local.get("bridgeTerminalReports");
-        await chrome.storage.local.set({
-          bridgeTerminalReports: { ...(reports.bridgeTerminalReports || {}), [String(tabId)]: {
-            command, report, resultId, createdAt: new Date().toISOString()
-          }}
-        });
+        await withStorageMutation("bridgeTerminalReports", reports => ({
+          ...(reports || {}),
+          [String(tabId)]: { command, report, resultId, createdAt: new Date().toISOString() }
+        }));
         await updateTerminalProgress(tabId, "report-ready", "Execution finished. Report captured and saved in the extension.");
-        const saved = await chrome.storage.local.get("bridgePendingTerminalResults");
-        await chrome.storage.local.set({
-          bridgePendingTerminalResults: {
-            ...(saved.bridgePendingTerminalResults || {}),
-            [resultId]: { tabId, command, report, createdAt: new Date().toISOString() }
-          }
-        });
+        await withStorageMutation("bridgePendingTerminalResults", pending => ({
+          ...(pending || {}),
+          [resultId]: { tabId, command, report, createdAt: new Date().toISOString() }
+        }));
         await deliverPendingTerminalResults(tabId);
         const latest = await chrome.storage.local.get("bridgePendingTerminalResults");
         const deliveryPending = Boolean(latest.bridgePendingTerminalResults?.[resultId]);
@@ -544,7 +559,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (Number.isInteger(sender.tab?.id)) {
           await updateTerminalProgress(sender.tab.id, "error", "Terminal execution failed: " + detail, "error").catch(() => {});
         }
-        sendResponse({ ok: false, error: detail });
+        // Only errors before the API request begins are definitely safe to retry.
+        // Once fetch starts, a lost response may mean the command actually ran.
+        sendResponse({ ok: false, error: detail, safeToRetry: !apiRequestStarted });
       }
     })();
     return true;
