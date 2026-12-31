@@ -268,11 +268,10 @@ The API considers a task successful when the CLI exit code is zero and the parse
 ---
 Keep this reference synchronized whenever source files change. This document distinguishes implemented behavior from placeholders and future work.
 
-## Approved terminal execution (`$exec$`)
+## Local terminal execution (`$exec$`)
 
 The browser content script detects complete `$exec$command$/exec$` blocks only in newly observed assistant turns while that tab's Bridge is open. It routes each newly detected command through the extension service worker to the authenticated local API without a browser confirmation prompt. The API opens a separate PowerShell window; this path never invokes OpenClaw.
 
-The API implementation is `api/terminal_exec.py`, registered from `api/main.py` at `POST /v1/terminal/execute`. Python execution accepts one existing `.py` file under the configured workspace and no extra arguments. The file is resolved before launch to prevent path traversal and symlink escape. The script itself is executable code and is not sandboxed. With no browser confirmation, only use this feature with trusted assistant output and trusted scripts in the workspace. The remaining command allowlist is limited to basic location/listing commands, interpreter/runtime version checks, and read-only Git subcommands. Shell operators and command chaining are rejected.
+The API implementation is `api/terminal_exec.py`, registered from `api/main.py` at `POST /v1/terminal/execute`. It uses a denylist instead of a fixed executable allowlist, permitting ordinary executables found on PATH while blocking known destructive/system-administration commands, shell launchers, inline interpreter execution, selected destructive Git subcommands, and shell operators/chaining. Python script execution accepts one existing `.py` file under the configured workspace; the path is resolved before launch to prevent path traversal and symlink escape.
 
-The feature is intentionally distinct from OpenClaw task handoff markers and cross-conversation ping markers. Its regression tests are in `api/test_terminal_exec.py`.
-
+**Security limitation:** this denylist is a guardrail, not a sandbox. It cannot cover every dangerous program, option, alias, or side effect. Commands run automatically without browser confirmation and inherit the Windows permissions of the API process. Use only trusted assistant output and inspect commands before enabling the feature. Regression tests are in `api/test_terminal_exec.py`.
