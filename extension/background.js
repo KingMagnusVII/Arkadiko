@@ -537,6 +537,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
         // Mark receipt immediately after the API responds, before report formatting
         // or storage writes, so the timeline distinguishes execution from capture.
+        await apiRequest("/v1/terminal/progress", {
+          method: "POST",
+          body: JSON.stringify({ execution_id: result.execution_id, stage: "extension_received" })
+        });
         await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
         if (!result || typeof result !== "object" ||
             typeof result.status !== "string" ||
@@ -573,6 +577,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await deliverPendingTerminalResults(tabId);
         const latest = await chrome.storage.local.get("bridgePendingTerminalResults");
         const deliveryPending = Boolean(latest.bridgePendingTerminalResults?.[resultId]);
+        if (!deliveryPending) {
+          await apiRequest("/v1/terminal/progress", {
+            method: "POST",
+            body: JSON.stringify({ execution_id: result.execution_id, stage: "chatgpt_delivered" })
+          });
+        }
         sendResponse({
           ok: true, ...result, resultId, deliveryPending,
           delivery: deliveryPending ? "saved-for-retry" : "submitted"
