@@ -394,10 +394,6 @@
     }
   }
 
-  function normalizeSubmittedText(value) {
-    return String(value || "").replace(/\\r\\n?/g, "\\n").trim();
-  }
-
   function findSubmittedReport(resultId) {
     if (!resultId) return null;
     const nodes = document.querySelectorAll(
