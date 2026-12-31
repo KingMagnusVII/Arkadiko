@@ -122,6 +122,27 @@ async function beginTerminalProgress(tabId, command) {
   });
 }
 
+// Recover when an already-open ChatGPT tab has no active content-script receiver.
+// This commonly happens after reloading the extension without reloading the page.
+async function sendTerminalResultToTab(tabId, payload) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, payload);
+  } catch (error) {
+    const message = String(error?.message || error || "");
+    if (!/receiving end does not exist|could not establish connection|no receiver/i.test(message)) {
+      throw error;
+    }
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab?.url?.startsWith("https://chatgpt.com/")) {
+      throw new Error("The original ChatGPT tab is no longer available for terminal output delivery.");
+    }
+    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    // Let the injected script register its message listener and restore tab state.
+    await delay(150);
+    return chrome.tabs.sendMessage(tabId, payload);
+  }
+}
+
 // Persisted reports survive a missing content script, occupied composer, or
 // lost message response. Per-tab serialization makes retries duplicate-safe.
 async function deliverPendingTerminalResults(tabId) {
@@ -133,7 +154,7 @@ async function deliverPendingTerminalResults(tabId) {
       if (Number(entry.tabId) !== tabId) continue;
       try {
         await updateTerminalProgress(tabId, "sending", "Sending execution report to ChatGPT…");
-        const delivery = await chrome.tabs.sendMessage(tabId, {
+        const delivery = await sendTerminalResultToTab(tabId, {
           type: "openclaw-bridge-insert-result", report: entry.report, resultId
         });
         if (!delivery?.ok || !delivery?.submitted || !delivery?.confirmed) {
