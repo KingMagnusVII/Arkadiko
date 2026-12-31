@@ -232,10 +232,23 @@
   // Status storage is diagnostic, never a prerequisite for dispatch. Keep
   // failures here from interrupting either ping or terminal command processing.
   async function reportStatusSafely(message, kind = "neutral", extra = {}) {
+    let timeoutId;
     try {
-      await reportStatus(message, kind, extra);
+      // Status is best-effort. A stalled storage write must not hold up a
+      // ping batch or prevent terminal commands from reaching their dispatch.
+      await Promise.race([
+        reportStatus(message, kind, extra),
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error("Bridge status storage timed out.")),
+            1000
+          );
+        })
+      ]);
     } catch (error) {
       console.warn("Could not save Bridge status:", error);
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
     }
   }
 
@@ -274,6 +287,9 @@
   // is suspended or its response channel stalls. Bound ping waiting so a ping
   // cannot prevent independent $exec$ blocks in the same assistant turn.
   const PING_DISPATCH_TIMEOUT_MS = 10000;
+  // Bound the whole ping section as well as each request. Several stalled pings
+  // must not add their individual timeouts together before $exec$ is processed.
+  const PING_BATCH_TIMEOUT_MS = 10000;
   async function sendRuntimeMessageWithTimeout(message, timeoutMs, label) {
     let timeoutId;
     try {
@@ -1193,6 +1209,7 @@
         const turnText = getText(node);
         const pings = extractPings(turnText);
         const processed = pingProcessed.get(node) || new Set();
+        const pingDeadline = Date.now() + PING_BATCH_TIMEOUT_MS;
         for (let index = 0; index < pings.length; index += 1) {
           const ping = pings[index];
           const key = JSON.stringify([index, ping.targetName, ping.message]);
@@ -1208,6 +1225,13 @@
           }
           // The Bridge may have been closed while the request ID was computed.
           if (!stateReady || !enabled) break;
+          const remainingPingTime = pingDeadline - Date.now();
+          if (remainingPingTime <= 0) {
+            await reportPingStatus(
+              "Ping batch reached its time limit; remaining pings will be retried on a later scan."
+            );
+            break;
+          }
           let result;
           try {
             result = await sendRuntimeMessageWithTimeout({
@@ -1215,7 +1239,7 @@
               targetName: ping.targetName,
               message: ping.message,
               requestId
-            }, PING_DISPATCH_TIMEOUT_MS, "Ping dispatch to " + ping.targetName);
+            }, Math.min(PING_DISPATCH_TIMEOUT_MS, remainingPingTime), "Ping dispatch to " + ping.targetName);
           } catch (error) {
             // A ping transport failure must not abort this assistant turn's
             // independent $exec$ dispatch later in the same processing pass.
