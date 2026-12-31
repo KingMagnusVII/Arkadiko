@@ -59,10 +59,19 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
             message_id TEXT PRIMARY KEY,
             source_tab_id INTEGER NOT NULL,
             target_tab_id INTEGER NOT NULL,
+            source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT',
+            target_profile_name TEXT NOT NULL DEFAULT '',
             message TEXT NOT NULL,
             created_at TEXT NOT NULL
         )"""
     )
+    # Completed queue rows are deleted, so tombstones also need stable profile
+    # names to be cleaned when a browser tab is recreated with a new tab ID.
+    dedup_columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_dedup)")}
+    if "source_profile_name" not in dedup_columns:
+        db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT'")
+    if "target_profile_name" not in dedup_columns:
+        db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN target_profile_name TEXT NOT NULL DEFAULT ''")
     db.execute(
         """CREATE INDEX IF NOT EXISTS idx_cross_convo_inbox
            ON cross_convo_messages(target_tab_id, status, created_at)"""
@@ -106,9 +115,11 @@ def create_cross_convo_router(
         with db_connection() as db:
             cursor = db.execute(
                 """INSERT OR IGNORE INTO cross_convo_dedup(
-                    message_id, source_tab_id, target_tab_id, message, created_at
-                ) VALUES (?, ?, ?, ?, ?)""",
-                (message_id, body.source_tab_id, body.target_tab_id, message, created_at),
+                    message_id, source_tab_id, target_tab_id, source_profile_name,
+                    target_profile_name, message, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (message_id, body.source_tab_id, body.target_tab_id,
+                 source_profile_name, profile_name, message, created_at),
             )
             dedup = db.execute(
                 """SELECT source_tab_id, target_tab_id, message, created_at
@@ -177,8 +188,11 @@ def create_cross_convo_router(
                 )
             db.execute(
                 """DELETE FROM cross_convo_dedup
-                   WHERE source_tab_id=? OR target_tab_id=?""",
-                (tab_id, tab_id),
+                   WHERE source_tab_id=? OR target_tab_id=?
+                      OR (? IS NOT NULL AND
+                          (lower(source_profile_name)=lower(?) OR
+                           lower(target_profile_name)=lower(?)))""",
+                (tab_id, tab_id, name, name, name),
             )
         return {"tab_id": tab_id, "deleted_count": deleted_count}
 
