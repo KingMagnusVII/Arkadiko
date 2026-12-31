@@ -592,6 +592,7 @@ Authorization: Bearer <BRIDGE_API_TOKEN>
 - `GET /v1/tasks/{task_id}` — inspect status and execution result.
 - `DELETE /v1/tasks/{task_id}` — delete one finished task and its report from the local SQLite ledger; queued or running tasks cannot be deleted.
 - `GET /v1/context/{profile_name}` — return the matching repository-root `context_injection/{profile_name}.txt` file to an authenticated extension request.
+- `POST /v1/terminal/execute` — open a separate local PowerShell terminal for a browser-approved command; Python scripts are restricted to files inside `OPENCLAW_WORKSPACE`.
 - `POST /v1/cross-convo/messages` — queue a ping between two registered browser tabs.
 - `GET /v1/cross-convo/inbox?tab_id=...` — read queued pings for a recipient tab.
 - `DELETE /v1/cross-convo/queue?tab_id=...` — clear queued pings associated with a tab.
