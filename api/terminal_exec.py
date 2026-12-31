@@ -105,7 +105,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             exit_path = temp_path / "exit-code.txt"
             captured_path = temp_path / "capture.done"
             script_path = temp_path / "run-command.cmd"
-            script = "\\r\\n".join([
+            script = "\r\n".join([
                 "@echo off",
                 "chcp 65001 >nul",
                 f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
