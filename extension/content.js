@@ -94,6 +94,7 @@
   const processedTasks = new WeakMap();
   // Wait for restored conversation history before scanning for task tags.
   let taskHistoryReady = false;
+  // A shared gate prevents task and ping observers from racing each other's hydration.
 
   // Mutation records may point at a turn wrapper or a nested message node.
   // Normalize both shapes to the actual assistant message before tracking it.
@@ -231,6 +232,7 @@
     // Never scan turns until both task and ping history have hydrated.
     taskHistoryReady = false;
     pingHistoryReady = false;
+    historyHydrationReady = false;
     if (enabled) {
       await prepareHistoryForOpen();
       handleContextWindowFull();
@@ -703,6 +705,7 @@
         enabled = saved?.ok === true && saved.enabled === true;
         taskHistoryReady = false;
         pingHistoryReady = false;
+        historyHydrationReady = false;
         if (enabled) {
           await prepareHistoryForOpen();
           handleContextWindowFull();
@@ -714,7 +717,7 @@
   });
 
   function schedule(node) {
-    if (!taskHistoryReady || !enabled || !stateReady || !(node instanceof Element)) return;
+    if (!historyHydrationReady || !taskHistoryReady || !enabled || !stateReady || !(node instanceof Element)) return;
     const captureNode = normalize(node);
     if (!captureNode || (!isAssistant(captureNode, captureNode) && !isAssistant(node, node)) ||
         historicalNodes.has(captureNode) || processingNodes.has(captureNode)) return;
@@ -915,6 +918,7 @@
     return pings;
   }
   let pingHistoryReady = false;
+  let historyHydrationReady = false;
 
   const pingHistoricalSignatures = new Set();
   const execHistoricalSignatures = new Set();
@@ -983,12 +987,17 @@
   // Reuse the same hydration gate whenever the Bridge is opened or re-enabled.
   // A partial history snapshot must never make restored turns eligible for replay.
   async function prepareHistoryForOpen() {
+    historyHydrationReady = false;
+    taskHistoryReady = false;
+    pingHistoryReady = false;
     await Promise.all([initializeTaskHistory(), initializePingHistory()]);
+    // Both independent scans must succeed before either observer may dispatch.
+    historyHydrationReady = enabled && taskHistoryReady && pingHistoryReady;
   }
 
   function schedulePings(element) {
     const node = normalize(element);
-    if (!pingHistoryReady || !stateReady || !enabled || !node || !isAssistant(node, element) ||
+    if (!historyHydrationReady || !pingHistoryReady || !stateReady || !enabled || !node || !isAssistant(node, element) ||
         pingHistoricalNodes.has(node) || pingProcessing.has(node)) return;
     const prior = pingTimers.get(node);
     if (prior) clearTimeout(prior);
@@ -1100,15 +1109,11 @@
   }, 1500);
 
   // Do not interpret messages restored by a page reload as fresh assistant output.
-  initializeTaskHistory().catch(error => {
-    // Fail closed just like ping detection; never submit turns after uncertain hydration.
-    console.warn("Could not wait for ChatGPT task history hydration; task detection remains paused.", error);
+  prepareHistoryForOpen().catch(error => {
+    // Fail closed for both automation paths if shared history preparation fails.
     taskHistoryReady = false;
-  });
-  initializePingHistory().catch(error => {
-    // Keep detection disabled if hydration fails; a partial seed could replay
-    // older pings when ChatGPT finishes restoring the conversation later.
     pingHistoryReady = false;
-    console.warn("Could not wait for ChatGPT history hydration; ping detection remains paused.", error);
+    historyHydrationReady = false;
+    console.warn("Could not prepare ChatGPT history; task and ping detection remain paused.", error);
   });
 })();
