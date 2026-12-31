@@ -27,7 +27,7 @@ class TerminalCommandValidationTests(unittest.TestCase):
         command = 'cd "C:\\Magnus\\Code\\Agents_Test" && git pull'
         self.assertEqual(
             _build_cmd_command_line("cmd.exe", command),
-            '"cmd.exe" /d /k cd "C:\\Magnus\\Code\\Agents_Test" && git pull',
+            '"cmd.exe" /d /c cd "C:\\Magnus\\Code\\Agents_Test" && git pull',
         )
 
     def test_blocks_denylisted_commands_after_operators(self):
