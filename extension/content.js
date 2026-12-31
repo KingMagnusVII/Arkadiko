@@ -410,28 +410,46 @@
 
   async function markTerminalReportDelivered(resultId) {
     if (!resultId) return;
-    const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
+    const [delivered, attempts] = await Promise.all([
+      chrome.storage.local.get("bridgeDeliveredTerminalResults"),
+      chrome.storage.local.get("bridgeTerminalSendAttempts")
+    ]);
+    const nextAttempts = { ...(attempts.bridgeTerminalSendAttempts || {}) };
+    delete nextAttempts[resultId];
     await chrome.storage.local.set({
       bridgeDeliveredTerminalResults: {
-        ...(saved.bridgeDeliveredTerminalResults || {}),
+        ...(delivered.bridgeDeliveredTerminalResults || {}),
         [resultId]: new Date().toISOString()
-      }
+      },
+      bridgeTerminalSendAttempts: nextAttempts
     });
   }
 
   async function insertResultIntoChat(report, resultId = null) {
     if (!enabled) throw new Error("The bridge is closed; automatic report submission is disabled.");
-    if (resultId) {
-      const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
-      if (saved.bridgeDeliveredTerminalResults?.[resultId]) {
-        return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
-      }
-      // Recover the case where ChatGPT accepted the report but the extension
-      // restarted before it could persist the delivered marker.
-      if (findSubmittedReport(resultId)) {
-        await markTerminalReportDelivered(resultId);
-        return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
-      }
+    if (!resultId) throw new Error("The terminal report is missing its unique execution ID; refusing an unsafe retry.");
+    const saved = await chrome.storage.local.get([
+      "bridgeDeliveredTerminalResults", "bridgeTerminalSendAttempts"
+    ]);
+    if (saved.bridgeDeliveredTerminalResults?.[resultId]) {
+      return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
+    }
+    // Recover an accepted message after a worker/content-script restart.
+    if (findSubmittedReport(resultId)) {
+      await markTerminalReportDelivered(resultId);
+      return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
+    }
+    // A prior click with no visible matching turn has an uncertain outcome.
+    // Never automatically click Send a second time: that could duplicate a
+    // message accepted by ChatGPT but not yet restored into the DOM.
+    if (saved.bridgeTerminalSendAttempts?.[resultId]) {
+      await waitFor(
+        () => findSubmittedReport(resultId),
+        15000,
+        "A previous Send attempt has an uncertain outcome. Automatic retry is paused to prevent duplicate reports; check the conversation."
+      );
+      await markTerminalReportDelivered(resultId);
+      return { ok: true, submitted: true, confirmed: true, recovered: true };
     }
 
     const text = String(report || "").trim();
@@ -465,6 +483,16 @@
     }
 
     await reportStatus("Sending execution report to ChatGPT…", "working");
+    // Persist the attempt before clicking. If the worker dies immediately
+    // afterwards, the next retry will reconcile the exact message instead of
+    // blindly clicking Send again.
+    const attempts = await chrome.storage.local.get("bridgeTerminalSendAttempts");
+    await chrome.storage.local.set({
+      bridgeTerminalSendAttempts: {
+        ...(attempts.bridgeTerminalSendAttempts || {}),
+        [resultId]: new Date().toISOString()
+      }
+    });
     send.click();
 
     // A cleared composer or an already-running generation is not proof. Confirm
