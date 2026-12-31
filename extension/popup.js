@@ -44,6 +44,8 @@ function renderProgress(saved = {}) {
   const progress = saved.bridgeTerminalProgress?.[String(selectedProfile?.tabId)] || null;
   processSteps.replaceChildren();
   for (const item of progress?.steps || []) {
+    // Ignore stale delivery warnings written by earlier extension versions.
+    if (/^(Delivery in progress|NOT CONFIRMED:)/i.test(String(item.message || ""))) continue;
     const line = document.createElement("div");
     line.className = "process-step";
     line.dataset.kind = item.kind || "neutral";
