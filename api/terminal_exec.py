@@ -89,6 +89,8 @@ def validate_command(command: str, workspace: Path) -> tuple[list[str], Path | N
         raise HTTPException(status_code=422, detail="Command is blank.")
 
     executable = parts[0].lower()
+    if executable in {"python", "python.exe", "python3", "py"} and parts[1:] != ["--version"]:
+        raise HTTPException(status_code=403, detail="Python may run only one workspace script or a version check.")
     if executable in DENIED_EXECUTABLES:
         raise HTTPException(status_code=403, detail=f"{executable} is blocked by the terminal denylist.")
     if executable in DENIED_CODE_FLAGS and any(
