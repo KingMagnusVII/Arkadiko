@@ -80,6 +80,31 @@ async function isBridgeEnabledForTab(tabId) {
 
 const terminalResultDeliveryTails = new Map();
 
+// Persist a tab-scoped timeline so the popup can show each handoff stage.
+async function updateTerminalProgress(tabId, stage, message, kind = "working") {
+  const key = String(tabId);
+  const saved = await chrome.storage.local.get("bridgeTerminalProgress");
+  const all = saved.bridgeTerminalProgress || {};
+  const current = all[key] || { steps: [] };
+  const steps = [...(current.steps || []), { stage, message, kind, at: new Date().toISOString() }].slice(-8);
+  await chrome.storage.local.set({
+    bridgeTerminalProgress: { ...all, [key]: {
+      command: current.command || "", steps, stage, updatedAt: new Date().toISOString()
+    }},
+    bridgeLastStatus: { message, kind, tabId, stage }
+  });
+}
+async function beginTerminalProgress(tabId, command) {
+  const saved = await chrome.storage.local.get("bridgeTerminalProgress");
+  await chrome.storage.local.set({
+    bridgeTerminalProgress: { ...(saved.bridgeTerminalProgress || {}), [String(tabId)]: {
+      command, stage: "processing", updatedAt: new Date().toISOString(),
+      steps: [{ stage: "processing", message: "Processing terminal request", kind: "working", at: new Date().toISOString() }]
+    }},
+    bridgeLastStatus: { message: "Processing terminal request…", kind: "working", tabId, stage: "processing" }
+  });
+}
+
 // Persisted reports survive a missing content script, occupied composer, or
 // lost message response. Per-tab serialization makes retries duplicate-safe.
 async function deliverPendingTerminalResults(tabId) {
@@ -90,6 +115,7 @@ async function deliverPendingTerminalResults(tabId) {
     for (const [resultId, entry] of Object.entries(saved.bridgePendingTerminalResults || {})) {
       if (Number(entry.tabId) !== tabId) continue;
       try {
+        await updateTerminalProgress(tabId, "sending", "Sending execution report to ChatGPT…");
         const delivery = await chrome.tabs.sendMessage(tabId, {
           type: "openclaw-bridge-insert-result", report: entry.report, resultId
         });
@@ -100,7 +126,9 @@ async function deliverPendingTerminalResults(tabId) {
         const next = { ...(latest.bridgePendingTerminalResults || {}) };
         if (next[resultId]?.report === entry.report) delete next[resultId];
         await chrome.storage.local.set({ bridgePendingTerminalResults: next });
+        await updateTerminalProgress(tabId, "submitted", "ChatGPT confirmed the execution report was sent.", "completed");
       } catch (error) {
+        await updateTerminalProgress(tabId, "waiting", "Execution report saved; waiting to send to ChatGPT: " + error.message, "error");
         console.warn("Terminal result remains queued for tab " + tabId + ":", error);
       }
     }
@@ -458,6 +486,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!Number.isInteger(tabId)) throw new Error("Could not identify the ChatGPT tab requesting terminal execution.");
         if (!(await isBridgeEnabledForTab(tabId))) throw new Error("Open the Bridge in this tab before using terminal execution.");
         if (!command) throw new Error("A terminal command is required.");
+        await beginTerminalProgress(tabId, command);
+        await updateTerminalProgress(tabId, "executing", "Executing command in the local terminal…");
         const result = await apiRequest("/v1/terminal/execute", {
           method: "POST",
           body: JSON.stringify({ command })
@@ -470,8 +500,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           result.stdout || "(no output)",
           result.error ? "\\nError: " + result.error : ""
         ].join("\\n");
-        // Save the output before delivery: terminal closure must never discard it.
+        // Save the report before delivery so a closed/missing tab cannot lose it.
         const resultId = crypto.randomUUID();
+        const reports = await chrome.storage.local.get("bridgeTerminalReports");
+        await chrome.storage.local.set({
+          bridgeTerminalReports: { ...(reports.bridgeTerminalReports || {}), [String(tabId)]: {
+            command, report, resultId, createdAt: new Date().toISOString()
+          }}
+        });
+        await updateTerminalProgress(tabId, "report-ready", "Execution finished. Report captured and saved in the extension.");
         const saved = await chrome.storage.local.get("bridgePendingTerminalResults");
         await chrome.storage.local.set({
           bridgePendingTerminalResults: {
@@ -487,7 +524,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           delivery: deliveryPending ? "saved-for-retry" : "submitted"
         });
       } catch (error) {
-        sendResponse({ ok: false, error: error?.message || "Terminal execution failed." });
+        const detail = error?.message || "Terminal execution failed.";
+        if (Number.isInteger(sender.tab?.id)) {
+          await updateTerminalProgress(sender.tab.id, "error", "Terminal execution failed: " + detail, "error").catch(() => {});
+        }
+        sendResponse({ ok: false, error: detail });
       }
     })();
     return true;
