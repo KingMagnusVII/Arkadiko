@@ -416,6 +416,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: Number.isInteger(sender.tab?.id), tabId: sender.tab?.id ?? null });
     return false;
   }
+  if (message?.type === "openclaw-bridge-terminal-exec") {
+    (async () => {
+      try {
+        const tabId = sender.tab?.id;
+        const command = String(message.command || "").trim();
+        if (!Number.isInteger(tabId)) throw new Error("Could not identify the ChatGPT tab requesting terminal execution.");
+        if (!(await isBridgeEnabledForTab(tabId))) throw new Error("Open the Bridge in this tab before using terminal execution.");
+        if (!command) throw new Error("A terminal command is required.");
+        const result = await apiRequest("/v1/terminal/execute", {
+          method: "POST",
+          body: JSON.stringify({ command })
+        });
+        sendResponse({ ok: true, ...result });
+      } catch (error) {
+        sendResponse({ ok: false, error: error?.message || "Terminal execution failed." });
+      }
+    })();
+    return true;
+  }
   if (message?.type === "openclaw-bridge-send-ping") {
     (async () => {
       try {
