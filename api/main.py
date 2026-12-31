@@ -353,7 +353,10 @@ async def run_openclaw(task_id: str, task: str) -> None:
             ),
         )
     except asyncio.TimeoutError:
-        if process is not None and process.returncode is None:
+        if process is not None:
+            # The CLI parent may already have exited while a descendant still
+            # holds an output pipe open, so terminate the process group even
+            # when process.returncode is no longer None.
             await asyncio.to_thread(terminate_process_tree, process.pid)
             try:
                 await asyncio.wait_for(process.communicate(), timeout=5)
