@@ -610,18 +610,23 @@
         type: "openclaw-bridge-start-ping", messageId, tabId
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
+      const priorUserTurns = new Set(document.querySelectorAll(
+        '[data-message-author-role="user"],[data-conversation-role="user"]'
+      ));
       send.click();
       // Do not consume the durable queue row merely because the Send button was
-      // clicked. Confirm that the exact ping appears as a user turn first.
+      // clicked. Require a new user turn with the exact submitted text; an older
+      // identical ping in the conversation is not delivery confirmation.
       await waitFor(() => {
         const submitted = document.querySelectorAll(
           '[data-message-author-role="user"],[data-conversation-role="user"]'
         );
         return Array.from(submitted).find(node =>
+          !priorUserTurns.has(node) &&
           normalizeSubmittedText(node.innerText || node.textContent || "") ===
           normalizeSubmittedText(messageText)
         ) || null;
-      }, 15000, "NOT CONFIRMED: Send was clicked, but the exact ping is not visible in the conversation. The ping remains queued for review; check the chat before retrying.");
+      }, 15000, "NOT CONFIRMED: Send was clicked, but a new user turn containing the exact ping is not visible. The ping remains queued for review; check the chat before retrying.");
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
