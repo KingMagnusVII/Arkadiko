@@ -371,8 +371,15 @@
     }
   }
 
-  async function insertResultIntoChat(report) {
+  async function insertResultIntoChat(report, resultId = null) {
     if (!enabled) throw new Error("The bridge is closed; automatic report submission is disabled.");
+    // A retry after a lost response must acknowledge, not send the same report twice.
+    if (resultId) {
+      const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
+      if (saved.bridgeDeliveredTerminalResults?.[resultId]) {
+        return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
+      }
+    }
     const text = String(report || "").trim();
     if (!text) throw new Error("OpenClaw returned an empty report.");
     const composer = await waitFor(
@@ -406,7 +413,16 @@
       return cleared || generating;
     }, 10000, "Clicked Send, but ChatGPT did not confirm that it accepted the report. Check the conversation before retrying to avoid duplicates.");
 
-    await reportStatus("OpenClaw report submitted automatically to this ChatGPT conversation.", "completed");
+    if (resultId) {
+      const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
+      await chrome.storage.local.set({
+        bridgeDeliveredTerminalResults: {
+          ...(saved.bridgeDeliveredTerminalResults || {}),
+          [resultId]: new Date().toISOString()
+        }
+      });
+    }
+    await reportStatus("Terminal output submitted automatically to this ChatGPT conversation.", "completed");
     return { ok: true, submitted: true, confirmed: true };
   }
 
@@ -657,7 +673,7 @@
       return true;
     }
     if (message?.type === "openclaw-bridge-insert-result") {
-      insertResultIntoChat(message.report).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
+      insertResultIntoChat(message.report, message.resultId || null).then(sendResponse).catch(error => sendResponse({ ok: false, error: error.message }));
       return true;
     }
     return false;
@@ -673,6 +689,14 @@
     resolveStateReady();
     reportStatus("Could not initialize bridge state: " + error.message, "error");
   });
+
+  // Ask the service worker to retry persisted output while this Bridge is open.
+  setInterval(() => {
+    if (stateReady && enabled) {
+      chrome.runtime.sendMessage({ type: "openclaw-bridge-terminal-results-ready" })
+        .catch(error => console.warn("Could not request pending terminal output:", error));
+    }
+  }, 5000);
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.bridgeTabStates && stateReady) {
