@@ -74,7 +74,7 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
         )"""
     )
     # Completed queue rows are deleted, so tombstones also need stable profile
-    # names to be cleaned when a browser tab is recreated with a new tab ID.
+    # IDs to be cleaned when a browser tab is recreated with a new tab ID.
     dedup_columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_dedup)")}
     if "source_profile_name" not in dedup_columns:
         db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT'")
