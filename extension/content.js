@@ -394,15 +394,46 @@
     }
   }
 
+  function normalizeSubmittedText(value) {
+    return String(value || "").replace(/\\r\\n?/g, "\\n").trim();
+  }
+
+  function findSubmittedReport(resultId) {
+    if (!resultId) return null;
+    const nodes = document.querySelectorAll(
+      '[data-message-author-role="user"],[data-conversation-role="user"]'
+    );
+    return Array.from(nodes).find(node =>
+      (node.innerText || node.textContent || "").includes("Execution ID: " + resultId)
+    ) || null;
+  }
+
+  async function markTerminalReportDelivered(resultId) {
+    if (!resultId) return;
+    const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
+    await chrome.storage.local.set({
+      bridgeDeliveredTerminalResults: {
+        ...(saved.bridgeDeliveredTerminalResults || {}),
+        [resultId]: new Date().toISOString()
+      }
+    });
+  }
+
   async function insertResultIntoChat(report, resultId = null) {
     if (!enabled) throw new Error("The bridge is closed; automatic report submission is disabled.");
-    // A retry after a lost response must acknowledge, not send the same report twice.
     if (resultId) {
       const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
       if (saved.bridgeDeliveredTerminalResults?.[resultId]) {
         return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
       }
+      // Recover the case where ChatGPT accepted the report but the extension
+      // restarted before it could persist the delivered marker.
+      if (findSubmittedReport(resultId)) {
+        await markTerminalReportDelivered(resultId);
+        return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
+      }
     }
+
     const text = String(report || "").trim();
     if (!text) throw new Error("OpenClaw returned an empty report.");
     const composer = await waitFor(
@@ -423,32 +454,29 @@
       return button || null;
     }, 5000, "The report is in ChatGPT's composer, but its Send button never became available.");
 
+    // Check again immediately before clicking in case another retry delivered it.
+    if (resultId && findSubmittedReport(resultId)) {
+      const current = findComposer();
+      if (current && normalizeSubmittedText(composerText(current)) === normalizeSubmittedText(text)) {
+        setComposerText(current, "");
+      }
+      await markTerminalReportDelivered(resultId);
+      return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
+    }
+
     await reportStatus("Sending execution report to ChatGPT…", "working");
     send.click();
 
-    // Confirm the UI consumed the draft (usually it clears immediately and the
-    // new user turn appears). A click alone is not proof of submission.
-    await waitFor(() => {
-      const current = findComposer();
-      const cleared = current && !composerText(current).trim();
-      const generating = Array.from(document.querySelectorAll("button")).some(button => {
-        const label = (button.getAttribute("aria-label") || "").toLowerCase();
-        const testId = (button.getAttribute("data-testid") || "").toLowerCase();
-        return testId.includes("stop") || label.includes("stop generating") || label.includes("stop streaming");
-      });
-      return cleared || generating;
-    }, 10000, "Clicked Send, but ChatGPT did not confirm that it accepted the report. Check the conversation before retrying to avoid duplicates.");
+    // A cleared composer or an already-running generation is not proof. Confirm
+    // the exact uniquely identified report exists as a new user message instead.
+    await waitFor(
+      () => findSubmittedReport(resultId),
+      15000,
+      "Send was clicked, but the exact execution report is not visible in the conversation. It remains queued; check the chat before retrying."
+    );
 
-    if (resultId) {
-      const saved = await chrome.storage.local.get("bridgeDeliveredTerminalResults");
-      await chrome.storage.local.set({
-        bridgeDeliveredTerminalResults: {
-          ...(saved.bridgeDeliveredTerminalResults || {}),
-          [resultId]: new Date().toISOString()
-        }
-      });
-    }
-    await reportStatus("ChatGPT confirmed the execution report was sent.", "completed");
+    await markTerminalReportDelivered(resultId);
+    await reportStatus("ChatGPT confirmed the execution report appears in the conversation.", "completed");
     return { ok: true, submitted: true, confirmed: true };
   }
 
