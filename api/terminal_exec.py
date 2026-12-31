@@ -50,7 +50,10 @@ def _read_capture(path: Path) -> str:
     """Decode bounded console output and make truncation explicit."""
     if not path.exists():
         return ""
-    data = path.read_bytes()
+    # Read one byte beyond the limit to detect truncation without loading a
+    # potentially huge command output file into API memory.
+    with path.open("rb") as capture:
+        data = capture.read(MAX_CAPTURE_BYTES + 1)
     truncated = len(data) > MAX_CAPTURE_BYTES
     if truncated:
         data = data[:MAX_CAPTURE_BYTES]
