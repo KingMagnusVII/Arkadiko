@@ -302,6 +302,27 @@ class CrossConvoReservationTests(unittest.TestCase):
             "SELECT 1 FROM cross_convo_dedup WHERE message_id='completed-old-tab'"
         ).fetchone())
 
+    def test_legacy_ping_retry_backfills_stable_profile_ids(self):
+        send = self._endpoint("/v1/cross-convo/messages")
+        first = PingRequest(
+            source_tab_id=1, target_tab_id=2,
+            source_profile_name="Main", target_profile_name="Magnus",
+            message="legacy retry", message_id="legacy-upgrade",
+        )
+        send(first)
+        replay = send(PingRequest(
+            source_tab_id=1, target_tab_id=2,
+            source_profile_name="Main", target_profile_name="Magnus",
+            source_profile_id="source-uuid", target_profile_id="target-uuid",
+            message="legacy retry", message_id="legacy-upgrade",
+        ))
+        self.assertTrue(replay["duplicate"])
+        row = self.db.execute(
+            "SELECT source_profile_id, target_profile_id FROM cross_convo_dedup WHERE message_id='legacy-upgrade'"
+        ).fetchone()
+        self.assertEqual(row["source_profile_id"], "source-uuid")
+        self.assertEqual(row["target_profile_id"], "target-uuid")
+
     def test_cleanup_by_profile_id_does_not_delete_same_name_profile(self):
         # Two distinct tabs may legitimately share a display name. Cleaning
         # one stable profile must not remove the other profile's queued ping.
