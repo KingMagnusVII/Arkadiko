@@ -1,7 +1,7 @@
-"""Explicitly approved commands in a separate local Windows terminal.
+"""Run tagged commands in a separate local Windows terminal.
 
 This feature is independent of OpenClaw task execution. Python scripts must be
-inside the configured workspace and are launched without passing through a shell.
+inside the configured workspace. A denylist is a guardrail, not a sandbox.
 """
 from __future__ import annotations
 
@@ -18,19 +18,47 @@ from pydantic import BaseModel, Field
 
 
 class TerminalExecRequest(BaseModel):
-    """A single command explicitly approved by the browser user."""
+    """A single command requested through the terminal marker."""
 
     command: str = Field(min_length=1, max_length=1000)
 
 
+# Commands that can directly damage the system, destroy data, change security
+# settings, or launch another command interpreter are never accepted.
+DENIED_EXECUTABLES = {
+    "powershell", "powershell.exe", "pwsh", "pwsh.exe", "cmd", "cmd.exe",
+    "bash", "sh", "zsh", "wsl", "wsl.exe", "format", "format.com",
+    "diskpart", "diskpart.exe", "shutdown", "shutdown.exe", "reboot",
+    "reg", "reg.exe", "regedit", "regedit.exe", "bcdedit", "bcdedit.exe",
+    "takeown", "icacls", "cipher", "diskshadow", "wbadmin", "vssadmin",
+    "schtasks", "sc", "sc.exe", "net", "net.exe", "netsh", "netsh.exe",
+    "runas", "runas.exe", "rundll32", "rundll32.exe", "regsvr32",
+    "regsvr32.exe", "mshta", "mshta.exe", "wscript", "wscript.exe",
+    "cscript", "cscript.exe", "del", "erase", "rmdir", "rd", "remove-item",
+    "rm", "mv", "move", "copy", "robocopy", "xcopy", "taskkill",
+    "taskkill.exe", "kill", "pkill",
+}
+DENIED_GIT_SUBCOMMANDS = {
+    "push", "reset", "clean", "checkout", "restore", "rebase", "merge",
+    "branch", "tag", "config", "remote", "gc", "prune", "filter-branch",
+}
+DENIED_CODE_FLAGS = {
+    "python": {"-c", "-m", "-i"},
+    "python.exe": {"-c", "-m", "-i"},
+    "python3": {"-c", "-m", "-i"},
+    "py": {"-c", "-m", "-i"},
+    "node": {"-e", "--eval", "-p", "--print"},
+    "node.exe": {"-e", "--eval", "-p", "--print"},
+}
+
+
 def validate_command(command: str, workspace: Path) -> tuple[list[str], Path | None]:
-    """Validate a command and return parsed arguments plus an optional script path."""
+    """Parse a command, rejecting blocked operations and unsafe shell syntax."""
     value = command.strip()
     if not value or any(ord(char) < 32 for char in value):
         raise HTTPException(status_code=422, detail="Command is blank or contains control characters.")
 
-    # Never accept shell syntax. Every accepted argument is quoted before it is
-    # placed into the fixed PowerShell command used to keep the window open.
+    # Do not allow command composition or PowerShell expression syntax.
     if re.search(r"[;&|<>\x60$(){}]", value):
         raise HTTPException(status_code=403, detail="Shell operators and expressions are not allowed.")
 
@@ -61,16 +89,20 @@ def validate_command(command: str, workspace: Path) -> tuple[list[str], Path | N
         raise HTTPException(status_code=422, detail="Command is blank.")
 
     executable = parts[0].lower()
-    allowed = {"pwd", "ls", "dir", "get-location", "get-childitem", "python", "py", "node", "npm", "git"}
-    if executable not in allowed:
-        raise HTTPException(status_code=403, detail="This command is not in the terminal allowlist.")
+    if executable in DENIED_EXECUTABLES:
+        raise HTTPException(status_code=403, detail=f"{executable} is blocked by the terminal denylist.")
+    if executable in DENIED_CODE_FLAGS and any(
+        arg.lower() in DENIED_CODE_FLAGS[executable] for arg in parts[1:]
+    ):
+        raise HTTPException(status_code=403, detail="Inline interpreter code execution is blocked.")
+    if executable == "git" and len(parts) > 1 and parts[1].lower() in DENIED_GIT_SUBCOMMANDS:
+        raise HTTPException(status_code=403, detail=f"git {parts[1]} is blocked by the terminal denylist.")
 
-    if executable in {"python", "py", "node", "npm"} and parts[1:] != ["--version"]:
-        raise HTTPException(status_code=403, detail="Only version checks are allowed for this executable.")
-    if executable == "git" and (len(parts) < 2 or parts[1].lower() not in {"status", "log", "diff", "show"}):
-        raise HTTPException(status_code=403, detail="Only read-only git status, log, diff and show commands are allowed.")
-    if executable in {"pwd", "ls", "dir", "get-location", "get-childitem"} and len(parts) != 1:
-        raise HTTPException(status_code=403, detail="This read-only command does not accept arguments.")
+    # Resolve an actual executable; built-in navigation commands are handled
+    # separately by the fixed PowerShell mappings below.
+    builtins = {"pwd", "ls", "dir", "get-location", "get-childitem"}
+    if executable not in builtins and not shutil.which(parts[0]) and not shutil.which(parts[0] + ".exe") and not shutil.which(parts[0] + ".cmd"):
+        raise HTTPException(status_code=404, detail=f"Command executable '{parts[0]}' was not found on PATH.")
     return parts, None
 
 
@@ -93,8 +125,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             raise HTTPException(status_code=500, detail="PowerShell could not be found.")
 
         if script is not None:
-            python = os.path.abspath(sys.executable)
-            command = "& " + _ps_quote(python) + " " + _ps_quote(str(script))
+            command = "& " + _ps_quote(os.path.abspath(sys.executable)) + " " + _ps_quote(str(script))
         elif parts[0].lower() in {"pwd", "ls", "dir", "get-location", "get-childitem"}:
             fixed = {
                 "pwd": "Get-Location",
@@ -104,15 +135,11 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 "get-childitem": "Get-ChildItem",
             }
             command = fixed[parts[0].lower()]
-        elif parts[0].lower() in {"python", "py"}:
-            command = "& " + _ps_quote(sys.executable) + " --version"
-        elif parts[0].lower() in {"node", "npm", "git"}:
-            executable = shutil.which(parts[0]) or shutil.which(parts[0] + ".cmd")
-            if not executable:
-                raise HTTPException(status_code=500, detail=f"{parts[0]} could not be found on PATH.")
-            command = "& " + _ps_quote(executable) + " " + " ".join(_ps_quote(arg) for arg in parts[1:])
         else:
-            raise HTTPException(status_code=403, detail="This command is not supported.")
+            executable = shutil.which(parts[0]) or shutil.which(parts[0] + ".exe") or shutil.which(parts[0] + ".cmd")
+            if not executable:
+                raise HTTPException(status_code=404, detail=f"{parts[0]} could not be found on PATH.")
+            command = "& " + _ps_quote(executable) + " " + " ".join(_ps_quote(arg) for arg in parts[1:])
 
         try:
             subprocess.Popen(
