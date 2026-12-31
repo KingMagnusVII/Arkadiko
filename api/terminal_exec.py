@@ -53,7 +53,12 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
         try:
-            subprocess.Popen([cmd, "/k", command], cwd=str(workspace),
+            # Pass the command as raw text after /k. A list of arguments makes
+            # Python quote the whole command for CreateProcess, which cmd.exe
+            # can misparse when the command itself contains quoted paths and
+            # shell operators such as: cd "C:\\path with spaces" && git pull.
+            command_line = f'"{cmd}" /d /k {command}'
+            subprocess.Popen(command_line, executable=cmd, cwd=str(workspace),
                              creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
