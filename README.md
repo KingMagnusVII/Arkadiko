@@ -630,6 +630,7 @@ A task result includes `status`, `stdout`, `stderr`, `exit_code`, timestamps, an
 
 - Keep `.env`, `api/.env`, tokens, encryption keys, SQLite databases, and execution logs out of Git.
 - Keep the API on `127.0.0.1`.
+- **Terminal execution is trusted local code execution, not a sandbox.** Commands run with the Windows account permissions of the API process. The command denylist is only a best-effort guardrail and can be bypassed by shell syntax or indirect invocation; it must not be treated as a security boundary. Keep the Bridge token private, do not expose the API to other machines, and only open the Bridge when you trust the commands being handed off.
 - The API passes the submitted task text unchanged to the configured OpenClaw agent through the Gateway-backed CLI and captures its structured JSON result. It does not append workspace, Python, file-editing, or other task instructions. OpenClaw's own tool permissions remain authoritative.
 - The configured workspace path is included in the agent instruction, but this is not an OS-level filesystem sandbox. Keep OpenClaw's actual filesystem permissions narrow.
 - Do not send secrets or credentials in task text.
