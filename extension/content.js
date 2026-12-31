@@ -57,7 +57,7 @@
 
   function handleContextWindowFull() {
     // The automatic New chat action follows the same Open/Close switch as task handoff.
-    if (!stateReady || !enabled) {
+    if (!stateReady || !enabled || !historyHydrationReady) {
       contextFullClickInProgress = false;
       return;
     }
@@ -581,7 +581,7 @@
   let pingInboxPollInProgress = false;
   const reportedUncertainPingIds = new Set();
   async function pollPingInbox() {
-    if (!stateReady || !enabled || pingInboxPollInProgress || generationActive()) return;
+    if (!stateReady || !enabled || !historyHydrationReady || pingInboxPollInProgress || generationActive()) return;
     pingInboxPollInProgress = true;
     try {
       const composer = findComposer();
