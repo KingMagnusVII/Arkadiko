@@ -439,13 +439,27 @@
     // Never automatically click Send a second time: that could duplicate a
     // message accepted by ChatGPT but not yet restored into the DOM.
     if (saved.bridgeTerminalSendAttempts?.[resultId]) {
-      await waitFor(
+      // Reconcile a previous click before deciding whether another click is safe.
+      const appeared = await waitFor(
         () => findSubmittedReport(resultId),
-        15000,
-        "A previous Send attempt has an uncertain outcome. Automatic retry is paused to prevent duplicate reports; check the conversation."
-      );
-      await markTerminalReportDelivered(resultId);
-      return { ok: true, submitted: true, confirmed: true, recovered: true };
+        3000,
+        "The previous Send attempt has not appeared in the conversation."
+      ).then(() => true).catch(() => false);
+      if (appeared) {
+        await markTerminalReportDelivered(resultId);
+        return { ok: true, submitted: true, confirmed: true, recovered: true };
+      }
+      // If the exact report remains in the composer, the previous click did not
+      // consume it. It is safe to retry; an empty/different composer is ambiguous.
+      const composer = findComposer();
+      const expected = normalizeSubmittedText(String(report || "").trim());
+      if (!composer || normalizeSubmittedText(composerText(composer)) !== expected) {
+        throw new Error("A previous Send attempt has an uncertain outcome. The report is not visible and the composer no longer contains the exact report, so automatic retry is paused to prevent duplicates.");
+      }
+      const attempts = await chrome.storage.local.get("bridgeTerminalSendAttempts");
+      const nextAttempts = { ...(attempts.bridgeTerminalSendAttempts || {}) };
+      delete nextAttempts[resultId];
+      await chrome.storage.local.set({ bridgeTerminalSendAttempts: nextAttempts });
     }
 
     const text = String(report || "").trim();
