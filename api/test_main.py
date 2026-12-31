@@ -1,5 +1,6 @@
 # Unit tests for OpenClaw JSON-output parsing and tab-profile persistence.
 
+import asyncio
 import sqlite3
 import tempfile
 import unittest
@@ -10,12 +11,39 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from main import (
+    BACKGROUND_TASKS,
     TaskRequest,
     ensure_task_schema,
     extract_agent_output,
     get_profile_context,
     recover_interrupted_tasks,
+    stop_background_tasks,
 )
+
+
+class BackgroundTaskShutdownTests(unittest.IsolatedAsyncioTestCase):
+    """Verify API shutdown cancels and awaits owned background tasks."""
+
+    async def test_shutdown_cancels_and_awaits_background_tasks(self):
+        started = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def pending_work():
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                finished.set()
+
+        task = asyncio.create_task(pending_work())
+        BACKGROUND_TASKS.add(task)
+        task.add_done_callback(BACKGROUND_TASKS.discard)
+        await started.wait()
+
+        await stop_background_tasks()
+
+        self.assertTrue(task.cancelled())
+        self.assertTrue(finished.is_set())
 
 
 class AgentOutputTests(unittest.TestCase):
