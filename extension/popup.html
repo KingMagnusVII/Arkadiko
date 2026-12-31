@@ -222,6 +222,12 @@
     #status[data-kind="completed"] + .dot { background: #cfcfcf; }
     #status[data-kind="failed"] + .dot, #status[data-kind="error"] + .dot { background: #888; }
 
+    #process-steps { display:grid; gap:5px; margin-top:8px; padding:0 2px; }
+    .process-step { display:flex; align-items:flex-start; gap:7px; color:#777; font-size:10px; line-height:1.35; }
+    .process-step::before { content:""; flex:0 0 6px; width:6px; height:6px; margin-top:3px; border-radius:50%; background:#555; }
+    .process-step[data-kind="working"]::before { background:#eee; box-shadow:0 0 7px rgba(255,255,255,.35); }
+    .process-step[data-kind="completed"]::before { background:#bbb; }
+    .process-step[data-kind="error"]::before { background:#999; }
     #task-meta {
       margin-top: 8px;
       color: #686868;
@@ -327,6 +333,7 @@
         </div>
       </div>
       <div id="task-meta">Bridge is closed. Only complete &lt;OpenClaw&gt; task blocks are sent.</div>
+      <div id="process-steps" aria-live="polite"></div>
 
       <div class="halo result-halo">
         <pre id="result"></pre>
