@@ -171,7 +171,7 @@ HTTP API:
 ### `api/cross_convo.py`
 Owns the SQLite-backed cross-chat ping lifecycle:
 - Creates and migrates the message and idempotency tables.
-- Queues pings with sender/recipient tab IDs and saved profile names.
+- Queues pings with sender/recipient tab IDs, saved profile names, and stable profile IDs. Cleanup uses stable IDs for new records; display-name matching is limited to legacy rows.
 - Formats canonical `To:` and `From:` headers in inbox responses.
 - Atomically claims and starts deliveries; completed sends consume both queue and dedup records.
 - Converts stale reservations/sends to `uncertain` instead of blindly retrying them; recipient-side review can explicitly retry or discard them.
