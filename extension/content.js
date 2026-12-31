@@ -894,6 +894,7 @@
   let pingHistoryReady = false;
 
   const pingHistoricalSignatures = new Set();
+  const execHistoricalSignatures = new Set();
 
   function getPingSignature(node, key, turnText = getText(node)) {
     return [
@@ -913,6 +914,12 @@
       pings.forEach((ping, index) => {
         const key = JSON.stringify([index, ping.targetName, ping.message]);
         pingHistoricalSignatures.add(getPingSignature(node, key));
+      });
+      // Re-rendered historical assistant turns must not replay terminal commands.
+      const execs = extractExecCommands(getText(node));
+      execs.forEach((command, index) => {
+        const key = JSON.stringify([index, command]);
+        execHistoricalSignatures.add(getPingSignature(node, key));
       });
     }
     pingHistoryReady = true;
@@ -1015,16 +1022,19 @@
         for (let index = 0; index < execs.length; index += 1) {
           const command = execs[index];
           const key = JSON.stringify([index, command]);
-          if (completedExecs.has(key)) continue;
+          const signature = getPingSignature(node, key, turnText);
+          if (completedExecs.has(key) || execHistoricalSignatures.has(signature)) continue;
           if (!stateReady || !enabled) break;
           if (!window.confirm("Allow this command in a new local terminal?\n\n" + command)) {
             completedExecs.add(key);
             execProcessed.set(node, completedExecs);
+            execHistoricalSignatures.add(signature);
             await reportStatus("Terminal command cancelled by user.", "neutral");
             continue;
           }
           completedExecs.add(key);
           execProcessed.set(node, completedExecs);
+          execHistoricalSignatures.add(signature);
           const result = await chrome.runtime.sendMessage({
             type: "openclaw-bridge-terminal-exec",
             command
