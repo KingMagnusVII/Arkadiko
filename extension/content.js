@@ -415,12 +415,15 @@
       throw new Error("ChatGPT's composer already contains a draft. The report was not sent to avoid overwriting it.");
     }
 
+    await reportStatus("Execution report ready. Preparing ChatGPT message…", "working");
     setComposerText(composer, text);
+    await reportStatus("Execution report inserted. Sending output to ChatGPT…", "working");
     const send = await waitFor(() => {
       const button = findSendButton(composer);
       return button || null;
     }, 5000, "The report is in ChatGPT's composer, but its Send button never became available.");
 
+    await reportStatus("Sending execution report to ChatGPT…", "working");
     send.click();
 
     // Confirm the UI consumed the draft (usually it clears immediately and the
@@ -445,7 +448,7 @@
         }
       });
     }
-    await reportStatus("Terminal output submitted automatically to this ChatGPT conversation.", "completed");
+    await reportStatus("ChatGPT confirmed the execution report was sent.", "completed");
     return { ok: true, submitted: true, confirmed: true };
   }
 
