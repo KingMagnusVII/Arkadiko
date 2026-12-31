@@ -26,8 +26,8 @@ class TerminalCommandValidationTests(unittest.TestCase):
     def test_cmd_launch_preserves_quoted_path_and_shell_operators(self):
         command = 'cd "C:\\Magnus\\Code\\Agents_Test" && git pull'
         self.assertEqual(
-            _build_cmd_command_line(r"C:\\Windows\\System32\\cmd.exe", command),
-            '"C:\\Windows\\System32\\cmd.exe" /d /k cd "C:\\Magnus\\Code\\Agents_Test" && git pull',
+            _build_cmd_command_line("cmd.exe", command),
+            '"cmd.exe" /d /k cd "C:\\Magnus\\Code\\Agents_Test" && git pull',
         )
 
     def test_blocks_denylisted_commands_after_operators(self):
