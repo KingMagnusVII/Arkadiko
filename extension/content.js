@@ -823,6 +823,7 @@
   const pingTimers = new WeakMap();
   const pingProcessing = new WeakSet();
   const pingProcessed = new WeakMap();
+  const execProcessed = new WeakMap();
   // Prefer ChatGPT's persistent message/turn identifiers. Identical assistant
   // text can legitimately occur in separate turns, so text alone is not identity.
   // The position-plus-text fallback is used only by layouts that expose no ID.
@@ -865,6 +866,17 @@
     );
     return Array.from(new Uint8Array(digest).slice(0, 16))
       .map(value => value.toString(16).padStart(2, "0")).join("");
+  }
+  function extractExecCommands(text) {
+    const commands = [];
+    // Terminal execution is independent of both OpenClaw tasks and cross-chat pings.
+    const matcher = /\\$exec\\$([\\s\\S]*?)\\$\\/exec\\$/gi;
+    let match;
+    while ((match = matcher.exec(text)) !== null) {
+      const command = (match[1] || "").trim();
+      if (command) commands.push(command);
+    }
+    return commands;
   }
   function extractPings(text) {
     const pings = [];
@@ -993,6 +1005,35 @@
             await reportStatus("Could not queue ping to " + ping.targetName + ": " +
               (result?.error || "Unknown error."), "error");
           }
+        }
+
+        // Run only newly observed $exec$ blocks. The confirmation is shown for
+        // each command, and the key is recorded before dispatch to avoid a retry
+        // launching a second terminal if the response is lost.
+        const execs = extractExecCommands(turnText);
+        const completedExecs = execProcessed.get(node) || new Set();
+        for (let index = 0; index < execs.length; index += 1) {
+          const command = execs[index];
+          const key = JSON.stringify([index, command]);
+          if (completedExecs.has(key)) continue;
+          if (!stateReady || !enabled) break;
+          if (!window.confirm("Allow this command in a new local terminal?\n\n" + command)) {
+            completedExecs.add(key);
+            execProcessed.set(node, completedExecs);
+            await reportStatus("Terminal command cancelled by user.", "neutral");
+            continue;
+          }
+          completedExecs.add(key);
+          execProcessed.set(node, completedExecs);
+          const result = await chrome.runtime.sendMessage({
+            type: "openclaw-bridge-terminal-exec",
+            command
+          });
+          await reportStatus(
+            result?.ok ? "Started command in a new terminal: " + command
+              : "Terminal command rejected: " + (result?.error || "Unknown error."),
+            result?.ok ? "working" : "error"
+          );
         }
       } finally {
         pingProcessing.delete(node);
