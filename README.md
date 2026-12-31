@@ -195,11 +195,15 @@ A new assistant response can request a separate local terminal with the explicit
 $exec$git pull$/exec$
 ```
 
-The content script detects only new assistant turns while the Bridge is open. Commands are sent automatically to the authenticated loopback API without a browser confirmation prompt. Accepted commands open a separate PowerShell window and do not go through OpenClaw.
+The content script detects only new assistant turns while the Bridge is open. Commands are sent automatically to the authenticated loopback API without a browser confirmation prompt. Accepted commands open a separate Windows Command Prompt window and do not go through OpenClaw. The command is passed to `cmd.exe /k`, so command chaining, pipes, redirection, and other Command Prompt operators are supported. For example:
 
-The terminal uses the exact `DENIED_COMMANDS` list in `api/terminal_exec.py`: `mkfs`, `format`, `mount`, `umount`, `fdisk`, `dd`, `parted`, `diskpart`, `sudo`, `su`, `passwd`, `adduser`, `useradd`, `usermod`, `groupadd`, `chsh`, `visudo`, `shutdown`, `reboot`, `halt`, `poweroff`, `init`, `iptables`, `firewall`, `netsh`, `sfc`, `bcdedit`, `reg`, `net`, `sc`, `runas`, `cipher`, `takeown`, `Remove-Item`, `Clear-Content`, `Set-Content`, `icacls`, `diskmgmt.msc`, `net1`, `taskkill`, `Stop-Computer`, `Restart-Computer`, and `Set-ExecutionPolicy`. Matching is case-insensitive. Shell interpreters and other commands are not blocked by this list. Shell operators and command chaining remain rejected as command syntax; otherwise commands found on PATH can be invoked, including Python and Git operations.
+```text
+$exec$cd "C:\\Magnus\\Code\\Agents_Test" && git pull$/exec$
+```
 
-**Important:** a denylist is not a security sandbox and cannot anticipate every dangerous executable, option, alias, or program behavior. Commands run automatically without per-command browser confirmation and inherit the API process user's Windows permissions. Use only trusted assistant output and understand commands before enabling this feature.
+The terminal checks command segments against the exact `DENIED_COMMANDS` list in `api/terminal_exec.py`: `mkfs`, `format`, `mount`, `umount`, `fdisk`, `dd`, `parted`, `diskpart`, `sudo`, `su`, `passwd`, `adduser`, `useradd`, `usermod`, `groupadd`, `chsh`, `visudo`, `shutdown`, `reboot`, `halt`, `poweroff`, `init`, `iptables`, `firewall`, `netsh`, `sfc`, `bcdedit`, `reg`, `net`, `sc`, `runas`, `cipher`, `takeown`, `Remove-Item`, `Clear-Content`, `Set-Content`, `icacls`, `diskmgmt.msc`, `net1`, `taskkill`, `Stop-Computer`, `Restart-Computer`, and `Set-ExecutionPolicy`. Matching is case-insensitive. Shell operators and command chaining are allowed.
+
+**Important:** a denylist is not a security sandbox and cannot anticipate every dangerous executable, wrapper, option, alias, or program behavior. Commands run automatically without per-command browser confirmation and inherit the API process user's Windows permissions. Use only trusted assistant output and understand commands before enabling this feature.
 
 The endpoint is `POST /v1/terminal/execute` and requires the same Bridge bearer token as the other protected API routes. This feature is independent of `$OpenClaw$...$/OpenClaw$` task handoff.
 
