@@ -605,16 +605,21 @@
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
       send.click();
-      // Consume the queue row and its idempotency record immediately after Send.
-      // The sender's history guard suppresses a replay after the tab reloads.
+      // Do not consume the durable queue row merely because the Send button was
+      // clicked. Confirm that the exact ping appears as a user turn first.
+      await waitFor(() => {
+        const submitted = document.querySelectorAll(
+          '[data-message-author-role="user"],[data-conversation-role="user"]'
+        );
+        return Array.from(submitted).find(node =>
+          normalizeSubmittedText(node.innerText || node.textContent || "") ===
+          normalizeSubmittedText(messageText)
+        ) || null;
+      }, 15000, "NOT CONFIRMED: Send was clicked, but the exact ping is not visible in the conversation. The ping remains queued for review; check the chat before retrying.");
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
-      if (!completed?.ok) throw new Error(completed?.error || "Ping was sent, but its queue record could not be deleted.");
-      await waitFor(() => {
-        const current = findComposer();
-        return (current && !composerText(current).trim()) || generationActive();
-      }, 12000, "Ping was removed from the queue after Send was clicked, but ChatGPT did not confirm submission. Check the conversation before retrying.");
+      if (!completed?.ok) throw new Error(completed?.error || "ChatGPT accepted the ping, but its queue record could not be completed.");
       return { ok: true };
     } finally {
       await chrome.runtime.sendMessage({ type: "openclaw-bridge-end-ping-submit", messageId }).catch(() => {});
