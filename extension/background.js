@@ -428,7 +428,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           method: "POST",
           body: JSON.stringify({ command })
         });
-        sendResponse({ ok: true, ...result });
+        const report = [
+          "Terminal execution " + (result.status || "finished") + ".",
+          "Command: " + command,
+          "Exit code: " + (result.exit_code ?? "unknown"),
+          "",
+          result.stdout || "(no output)",
+          result.error ? "\\nError: " + result.error : ""
+        ].join("\\n");
+        // Deliver the captured terminal result into the same ChatGPT tab.
+        // The content script submits it through the existing confirmed composer flow.
+        const delivery = await chrome.tabs.sendMessage(tabId, {
+          type: "openclaw-bridge-insert-result",
+          report
+        });
+        if (!delivery?.ok || !delivery?.submitted || !delivery?.confirmed) {
+          throw new Error(delivery?.error || "ChatGPT did not confirm terminal output submission.");
+        }
+        sendResponse({ ok: true, ...result, delivery });
       } catch (error) {
         sendResponse({ ok: false, error: error?.message || "Terminal execution failed." });
       }
