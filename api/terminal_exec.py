@@ -16,6 +16,13 @@ class TerminalProgressRequest(BaseModel):
 
 # Active executions map to their temporary checkpoint directories.
 _TERMINAL_PROGRESS: dict[str, Path] = {}
+_TERMINAL_PROGRESS_LOCK = threading.Lock()
+
+
+def _forget_terminal_progress(execution_id: str) -> None:
+    """Drop a progress entry once its console can no longer accept checkpoints."""
+    with _TERMINAL_PROGRESS_LOCK:
+        _TERMINAL_PROGRESS.pop(execution_id, None)
 
 # Explicit command denylist; names are compared case-insensitively.
 DENIED_COMMANDS = {
@@ -80,8 +87,10 @@ def _read_capture(path: Path) -> str:
     return decoded
 
 
-def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path, checkpoint_dir: Path) -> str:
+def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path, checkpoint_dir: Path | None = None) -> str:
     """Build a BOM-free batch file that prints handoff checkpoints."""
+    # Keep the original five-argument helper contract for callers and tests.
+    checkpoint_dir = checkpoint_dir or captured_path.parent
     return "\r\n".join([
         "@echo off",
         "chcp 65001 >nul",
@@ -114,11 +123,12 @@ def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, e
     ])
 
 
-def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> None:
-    """Remove capture files after the user closes the paused console."""
+def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path, execution_id: str) -> None:
+    """Remove capture files and progress state after the console exits."""
     try:
         process.wait()
     finally:
+        _forget_terminal_progress(execution_id)
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -162,7 +172,8 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 creationflags=subprocess.CREATE_NEW_CONSOLE,
                 close_fds=True,
             )
-            _TERMINAL_PROGRESS[execution_id] = temp_path
+            with _TERMINAL_PROGRESS_LOCK:
+                _TERMINAL_PROGRESS[execution_id] = temp_path
 
             # Wait for capture only; the visible terminal may remain paused afterwards.
             deadline = time.monotonic() + 300
@@ -172,6 +183,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                     process.wait()
                     output = _read_capture(stdout_path)
                     error_output = _read_capture(stderr_path)
+                    _forget_terminal_progress(execution_id)
                     shutil.rmtree(temp_path, ignore_errors=True)
                     return {
                         "status": "timeout", "command": command, "execution_id": execution_id,
@@ -192,10 +204,11 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 # capture files once the user eventually dismisses the paused window.
                 threading.Thread(
                     target=_cleanup_terminal_directory,
-                    args=(process, temp_path),
+                    args=(process, temp_path, execution_id),
                     daemon=True,
                 ).start()
             else:
+                _forget_terminal_progress(execution_id)
                 shutil.rmtree(temp_path, ignore_errors=True)
             completed_status = "completed" if exit_code == 0 else "failed"
         except OSError as exc:
@@ -204,13 +217,15 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             # paused terminal exits; never delete files while cmd.exe may use them.
             if temp_path is not None:
                 if process is None:
+                    if "execution_id" in locals():
+                        _forget_terminal_progress(execution_id)
                     shutil.rmtree(temp_path, ignore_errors=True)
                 else:
                     # Popen succeeded but a later capture operation failed. Keep
                     # files available to the live console, then clean them on exit.
                     threading.Thread(
                         target=_cleanup_terminal_directory,
-                        args=(process, temp_path),
+                        args=(process, temp_path, execution_id),
                         daemon=True,
                     ).start()
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
@@ -230,7 +245,8 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     @router.post("/progress", dependencies=[Depends(require_token)])
     def report_terminal_progress(body: TerminalProgressRequest) -> dict[str, bool]:
         """Release the matching visible-console checkpoint from the extension."""
-        directory = _TERMINAL_PROGRESS.get(body.execution_id)
+        with _TERMINAL_PROGRESS_LOCK:
+            directory = _TERMINAL_PROGRESS.get(body.execution_id)
         if directory is None or not directory.exists():
             raise HTTPException(status_code=404, detail="Terminal execution is no longer active.")
         marker = (
