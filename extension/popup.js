@@ -24,6 +24,12 @@ function setStatus(message, kind = "neutral") {
   status.dataset.kind = kind;
 }
 
+function formatTimestamp(value) {
+  if (!value) return "saved";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
 function paintBridgeOpen(open) {
   openButton.dataset.active = String(open);
   closeButton.dataset.active = String(!open);
@@ -54,7 +60,7 @@ function renderLatest(saved) {
     resultBox.textContent = terminal.report;
     copyButton.hidden = false;
     deleteReportButton.hidden = true;
-    taskMeta.textContent = selectedProfile.name + " · terminal execution report · " + (terminal.createdAt || "saved");
+    taskMeta.textContent = selectedProfile.name + " · terminal execution report · " + formatTimestamp(terminal.createdAt);
     return;
   }
   const result = saved.bridgeProfileResults?.[selectedProfile?.id] || null;
