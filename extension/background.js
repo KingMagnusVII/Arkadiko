@@ -187,7 +187,7 @@ function withTabOperations(tabIds, operation) {
 }
 async function clearTabPingQueue(tabId) {
   // Queue rows may outlive a browser tab if an earlier tab-close event was
-  // missed. Use the stable profile name as well as the transient tab ID.
+  // missed. Prefer the stable profile ID; the API uses the name only for legacy rows.
   return withTabOperation(-1, async () => {
     const key = String(tabId);
     const [{ bridgePendingQueueCleanup = {} }, { tabProfiles = {} }] =
