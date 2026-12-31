@@ -28,6 +28,8 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
             target_tab_id INTEGER NOT NULL,
             source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT',
             target_profile_name TEXT NOT NULL,
+            source_profile_id TEXT NOT NULL DEFAULT '',
+            target_profile_id TEXT NOT NULL DEFAULT '',
             message TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'queued',
             created_at TEXT NOT NULL,
@@ -39,6 +41,10 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
     columns = {row["name"] for row in db.execute("PRAGMA table_info(cross_convo_messages)")}
     if "source_profile_name" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT'")
+    if "source_profile_id" not in columns:
+        db.execute("ALTER TABLE cross_convo_messages ADD COLUMN source_profile_id TEXT NOT NULL DEFAULT ''")
+    if "target_profile_id" not in columns:
+        db.execute("ALTER TABLE cross_convo_messages ADD COLUMN target_profile_id TEXT NOT NULL DEFAULT ''")
     if "started_at" not in columns:
         db.execute("ALTER TABLE cross_convo_messages ADD COLUMN started_at TEXT")
     if "reserved_at" not in columns:
@@ -61,6 +67,8 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
             target_tab_id INTEGER NOT NULL,
             source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT',
             target_profile_name TEXT NOT NULL DEFAULT '',
+            source_profile_id TEXT NOT NULL DEFAULT '',
+            target_profile_id TEXT NOT NULL DEFAULT '',
             message TEXT NOT NULL,
             created_at TEXT NOT NULL
         )"""
@@ -72,6 +80,10 @@ def ensure_cross_convo_schema(db: sqlite3.Connection) -> None:
         db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN source_profile_name TEXT NOT NULL DEFAULT 'ChatGPT'")
     if "target_profile_name" not in dedup_columns:
         db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN target_profile_name TEXT NOT NULL DEFAULT ''")
+    if "source_profile_id" not in dedup_columns:
+        db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN source_profile_id TEXT NOT NULL DEFAULT ''")
+    if "target_profile_id" not in dedup_columns:
+        db.execute("ALTER TABLE cross_convo_dedup ADD COLUMN target_profile_id TEXT NOT NULL DEFAULT ''")
     db.execute(
         """CREATE INDEX IF NOT EXISTS idx_cross_convo_inbox
            ON cross_convo_messages(target_tab_id, status, created_at)"""
@@ -85,6 +97,9 @@ class PingRequest(BaseModel):
     # silently turn every outgoing ping into "From: ChatGPT".
     source_profile_name: str = Field(min_length=1, max_length=80)
     target_profile_name: str = Field(min_length=1, max_length=80)
+    # Stable extension profile IDs prevent same-name tabs from sharing cleanup scope.
+    source_profile_id: str | None = Field(default=None, min_length=1, max_length=80)
+    target_profile_id: str | None = Field(default=None, min_length=1, max_length=80)
     message: str = Field(min_length=1, max_length=12000)
     message_id: str | None = Field(default=None, min_length=1, max_length=80)
 
@@ -106,6 +121,8 @@ def create_cross_convo_router(
         message = body.message.strip()
         source_profile_name = body.source_profile_name.strip()
         profile_name = body.target_profile_name.strip()
+        source_profile_id = (body.source_profile_id or "").strip()
+        target_profile_id = (body.target_profile_id or "").strip()
         if not message or not source_profile_name or not profile_name:
             raise HTTPException(status_code=422, detail="Sender, target, and message cannot be blank.")
         if body.source_tab_id == body.target_tab_id:
@@ -116,26 +133,33 @@ def create_cross_convo_router(
             cursor = db.execute(
                 """INSERT OR IGNORE INTO cross_convo_dedup(
                     message_id, source_tab_id, target_tab_id, source_profile_name,
-                    target_profile_name, message, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    target_profile_name, source_profile_id, target_profile_id,
+                    message, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (message_id, body.source_tab_id, body.target_tab_id,
-                 source_profile_name, profile_name, message, created_at),
+                 source_profile_name, profile_name, source_profile_id,
+                 target_profile_id, message, created_at),
             )
             dedup = db.execute(
-                """SELECT source_tab_id, target_tab_id, message, created_at
+                """SELECT source_tab_id, target_tab_id, source_profile_id,
+                          target_profile_id, message, created_at
                    FROM cross_convo_dedup WHERE message_id=?""", (message_id,),
             ).fetchone()
             if (dedup is None or dedup["source_tab_id"] != body.source_tab_id or
-                    dedup["target_tab_id"] != body.target_tab_id or dedup["message"] != message):
+                    dedup["target_tab_id"] != body.target_tab_id or dedup["message"] != message or
+                    dedup["source_profile_id"] != source_profile_id or
+                    dedup["target_profile_id"] != target_profile_id):
                 raise HTTPException(status_code=409, detail="Ping ID conflicts with an existing message.")
             if cursor.rowcount == 1:
                 db.execute(
                     """INSERT INTO cross_convo_messages(
                         message_id, source_tab_id, target_tab_id, source_profile_name,
-                        target_profile_name, message, status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)""",
+                        target_profile_name, source_profile_id, target_profile_id,
+                        message, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)""",
                     (message_id, body.source_tab_id, body.target_tab_id,
-                     source_profile_name, profile_name, message, created_at),
+                     source_profile_name, profile_name, source_profile_id,
+                     target_profile_id, message, created_at),
                 )
                 status = "queued"
             else:
@@ -153,33 +177,40 @@ def create_cross_convo_router(
     def clear_tab_queue(
         tab_id: int = Query(ge=0),
         profile_name: str | None = Query(default=None, min_length=1, max_length=80),
+        profile_id: str | None = Query(default=None, min_length=1, max_length=80),
     ) -> dict[str, int]:
-        """Delete queued and in-flight pings tied to this tab or stable profile."""
+        """Delete pings tied to this tab or its stable profile ID.
+
+        Profile-name matching is retained only for legacy rows created before
+        stable profile IDs were stored. New rows are isolated by profile ID,
+        so duplicate display names cannot clear another tab's queue.
+        """
         name = profile_name.strip() if profile_name else None
+        stable_id = profile_id.strip() if profile_id else None
         with db_connection() as db:
-            # Tab IDs change when a browser tab is closed and recreated. Also
-            # match the stable profile name so stale rows from an earlier tab
-            # session cannot be delivered when that profile is reopened.
+            legacy_name_match = """(
+                ? IS NOT NULL AND source_profile_id='' AND target_profile_id=''
+                AND (lower(source_profile_name)=lower(?) OR
+                     lower(target_profile_name)=lower(?))
+            )"""
+            where = """source_tab_id=? OR target_tab_id=?
+                OR (? IS NOT NULL AND (source_profile_id=? OR target_profile_id=?))
+                OR """ + legacy_name_match
+            parameters = (
+                tab_id, tab_id, stable_id, stable_id, stable_id,
+                name, name, name,
+            )
             matching_ids = db.execute(
-                """SELECT message_id FROM cross_convo_messages
-                   WHERE source_tab_id=? OR target_tab_id=?
-                      OR (? IS NOT NULL AND
-                          (lower(source_profile_name)=lower(?) OR
-                           lower(target_profile_name)=lower(?)))""",
-                (tab_id, tab_id, name, name, name),
+                "SELECT message_id FROM cross_convo_messages WHERE " + where,
+                parameters,
             ).fetchall()
             message_ids = [row["message_id"] for row in matching_ids]
             cursor = db.execute(
-                """DELETE FROM cross_convo_messages
-                   WHERE source_tab_id=? OR target_tab_id=?
-                      OR (? IS NOT NULL AND
-                          (lower(source_profile_name)=lower(?) OR
-                           lower(target_profile_name)=lower(?)))""",
-                (tab_id, tab_id, name, name, name),
+                "DELETE FROM cross_convo_messages WHERE " + where,
+                parameters,
             )
             deleted_count = cursor.rowcount
-            # Delete matching dedup records by message ID as well as tab ID;
-            # otherwise an old idempotency key can block a fresh ping.
+            # Queue rows and their tombstones are removed in the same transaction.
             if message_ids:
                 placeholders = ",".join("?" for _ in message_ids)
                 db.execute(
@@ -187,12 +218,8 @@ def create_cross_convo_router(
                     message_ids,
                 )
             db.execute(
-                """DELETE FROM cross_convo_dedup
-                   WHERE source_tab_id=? OR target_tab_id=?
-                      OR (? IS NOT NULL AND
-                          (lower(source_profile_name)=lower(?) OR
-                           lower(target_profile_name)=lower(?)))""",
-                (tab_id, tab_id, name, name, name),
+                "DELETE FROM cross_convo_dedup WHERE " + where,
+                parameters,
             )
         return {"tab_id": tab_id, "deleted_count": deleted_count}
 
