@@ -12,6 +12,7 @@ import logging
 import os
 import secrets
 import sqlite3
+import subprocess
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
@@ -29,6 +30,7 @@ from profile_system import (
 )
 from cross_convo import create_cross_convo_router, ensure_cross_convo_schema
 from terminal_exec import create_terminal_exec_router
+from process_utils import terminate_process_tree
 
 
 # ---------------------------------------------------------------------------
@@ -314,11 +316,17 @@ async def run_openclaw(task_id: str, task: str) -> None:
             ]
         )
 
+        process_options: dict[str, Any] = {}
+        if os.name == "nt":
+            process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            process_options["start_new_session"] = True
         process = await asyncio.create_subprocess_exec(
             *command,
             cwd=str(WORKSPACE),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            **process_options,
         )
         stdout_bytes, stderr_bytes = await asyncio.wait_for(
             process.communicate(), timeout=TIMEOUT + 15
@@ -346,11 +354,19 @@ async def run_openclaw(task_id: str, task: str) -> None:
         )
     except asyncio.TimeoutError:
         if process is not None and process.returncode is None:
+            await asyncio.to_thread(terminate_process_tree, process.pid)
             try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-            await process.communicate()
+                await asyncio.wait_for(process.communicate(), timeout=5)
+            except asyncio.TimeoutError:
+                # Fall back to the direct child if tree termination itself failed.
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(process.communicate(), timeout=5)
+                except asyncio.TimeoutError:
+                    logger.error("Timed out waiting for OpenClaw process %s to exit after tree termination", process.pid)
 
         await mark_task_failed(
             task_id, f"OpenClaw did not finish within {TIMEOUT} seconds."
