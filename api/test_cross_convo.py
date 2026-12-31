@@ -282,6 +282,42 @@ class CrossConvoReservationTests(unittest.TestCase):
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
         ).fetchone())
 
+    def test_queue_cleanup_preserves_sending_ping_as_uncertain(self):
+        self.db.execute(
+            """UPDATE cross_convo_messages
+               SET status='sending', started_at=? WHERE message_id='ping-1'""",
+            (utc_now(),),
+        )
+        self.db.execute(
+            """INSERT INTO cross_convo_dedup(
+                message_id, source_tab_id, target_tab_id, message, created_at
+            ) VALUES ('ping-1', 1, 2, 'hello', ?)""",
+            (utc_now(),),
+        )
+        self.db.execute(
+            """INSERT INTO cross_convo_messages(
+                message_id, source_tab_id, target_tab_id, target_profile_name,
+                message, status, created_at, reserved_at
+            ) VALUES ('ping-reserved', 3, 2, 'Main', 'reserved body', 'reserved', ?, ?)""",
+            (utc_now(), utc_now()),
+        )
+        self.db.commit()
+
+        clear_queue = self._endpoint("/v1/cross-convo/queue")
+        result = clear_queue(tab_id=2)
+
+        self.assertEqual(result["deleted_count"], 1)
+        sending = self.db.execute(
+            "SELECT status FROM cross_convo_messages WHERE message_id='ping-1'"
+        ).fetchone()
+        self.assertEqual(sending["status"], "uncertain")
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_dedup WHERE message_id='ping-1'"
+        ).fetchone())
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-reserved'"
+        ).fetchone())
+
     def test_profile_close_removes_completed_dedup_tombstones_after_tab_id_changes(self):
         # A completed ping has no queue row, only its dedup tombstone. The
         # browser tab ID may have changed, so cleanup must also match profile.
