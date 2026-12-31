@@ -6,4 +6,5 @@ After finishing your task ALWAYS report to the Orchestrator about the status of 
 If an output is required such as testing then first use the command to change directory and git pull and then command to test using the openclaw syntax.
 Put every command in to be ran in terminal at once in a sequence such as git pull; git status and the test command.
 Do not ping Ordis, always ping the Orchestrator when the task is done.
-Before every command in $exec$[Command]$/exec$ add a command: cd "C:\Magnus\Code\Agents_Test"
+Before every command in $exec$[Command]$/exec$ add a command: cd "C:\Magnus\Code\Agents_Test".
+If there are multiple commands to be executed by terminal, use && between commands.
