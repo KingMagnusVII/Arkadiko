@@ -270,9 +270,9 @@ Keep this reference synchronized whenever source files change. This document dis
 
 ## Approved terminal execution (`$exec$`)
 
-The browser content script detects complete `$exec$command$/exec$` blocks only in newly observed assistant turns while that tab's Bridge is open. It asks the user to approve each command, then routes the approved command through the extension service worker to the authenticated local API. The API opens a separate PowerShell window; this path never invokes OpenClaw.
+The browser content script detects complete `$exec$command$/exec$` blocks only in newly observed assistant turns while that tab's Bridge is open. It routes each newly detected command through the extension service worker to the authenticated local API without a browser confirmation prompt. The API opens a separate PowerShell window; this path never invokes OpenClaw.
 
-The API implementation is `api/terminal_exec.py`, registered from `api/main.py` at `POST /v1/terminal/execute`. Python execution accepts one existing `.py` file under the configured workspace and no extra arguments. The file is resolved before launch to prevent path traversal and symlink escape. The script itself is executable code and is not sandboxed, so the browser confirmation is an important trust boundary. The remaining command allowlist is limited to basic location/listing commands, interpreter/runtime version checks, and read-only Git subcommands. Shell operators and command chaining are rejected.
+The API implementation is `api/terminal_exec.py`, registered from `api/main.py` at `POST /v1/terminal/execute`. Python execution accepts one existing `.py` file under the configured workspace and no extra arguments. The file is resolved before launch to prevent path traversal and symlink escape. The script itself is executable code and is not sandboxed. With no browser confirmation, only use this feature with trusted assistant output and trusted scripts in the workspace. The remaining command allowlist is limited to basic location/listing commands, interpreter/runtime version checks, and read-only Git subcommands. Shell operators and command chaining are rejected.
 
 The feature is intentionally distinct from OpenClaw task handoff markers and cross-conversation ping markers. Its regression tests are in `api/test_terminal_exec.py`.
 
