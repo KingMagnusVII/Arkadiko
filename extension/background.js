@@ -756,8 +756,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-// A browser tab closing also closes its Bridge. Remove every ping involving
-// that tab, regardless of whether it is queued, sending, or otherwise pending.
+// A browser tab closing also closes its Bridge. Clear safely cancellable
+// pings and preserve any in-flight submission as uncertain for later review.
 chrome.alarms.create("bridge-ping-cleanup-retry", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === "bridge-ping-cleanup-retry") {
