@@ -870,7 +870,7 @@
   function extractExecCommands(text) {
     const commands = [];
     // Terminal execution is independent of both OpenClaw tasks and cross-chat pings.
-    const matcher = /\\$exec\\$([\\s\\S]*?)\\$\\/exec\\$/gi;
+    const matcher = /\$exec\$([\s\S]*?)\$\/exec\$/gi;
     let match;
     while ((match = matcher.exec(text)) !== null) {
       const command = (match[1] || "").trim();
