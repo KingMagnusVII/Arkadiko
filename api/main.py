@@ -155,6 +155,15 @@ def recover_interrupted_tasks(db: sqlite3.Connection) -> list[tuple[str, str]]:
     return [(row["task_id"], row["task"]) for row in rows]
 
 
+async def stop_background_tasks() -> None:
+    """Cancel and await API-owned OpenClaw runs during application shutdown."""
+    pending = tuple(BACKGROUND_TASKS)
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     """Initialize persistent schemas once when the API process starts."""
@@ -169,7 +178,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # work that OpenClaw completed before the API process stopped.
     for task_id, task_text in queued_tasks:
         start_background_task(run_openclaw(task_id, task_text))
-    yield
+    try:
+        yield
+    finally:
+        # Do not leave CLI processes running after the API has stopped serving.
+        await stop_background_tasks()
 
 
 app = FastAPI(
@@ -352,6 +365,27 @@ async def run_openclaw(task_id: str, task: str) -> None:
                 agent_error,
             ),
         )
+    except asyncio.CancelledError:
+        if process is not None:
+            # API shutdown can cancel communicate() while descendants still
+            # hold its pipes. Terminate the process group before returning.
+            await asyncio.to_thread(terminate_process_tree, process.pid)
+            try:
+                await asyncio.wait_for(process.communicate(), timeout=5)
+            except asyncio.TimeoutError:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(process.communicate(), timeout=5)
+                except asyncio.TimeoutError:
+                    logger.error("Timed out waiting for OpenClaw process %s to exit during API shutdown", process.pid)
+        await mark_task_failed(
+            task_id,
+            "Bridge API shut down while this task was running; its execution outcome is unknown. Verify before resubmitting.",
+        )
+        raise
     except asyncio.TimeoutError:
         if process is not None:
             # The CLI parent may already have exited while a descendant still
