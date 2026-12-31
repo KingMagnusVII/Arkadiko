@@ -69,6 +69,26 @@ def _read_capture(path: Path) -> str:
     return decoded
 
 
+def _build_terminal_script(command: str, stdout_path: Path, stderr_path: Path, exit_path: Path, captured_path: Path) -> str:
+    """Build a BOM-free batch file; signal capture before waiting for a key."""
+    return "\\r\\n".join([
+        "@echo off",
+        "chcp 65001 >nul",
+        f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
+        'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
+        f'echo %OPENCLAW_EXIT%> "{exit_path}"',
+        f'type "{stdout_path}"',
+        f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
+        # The marker follows both stream files and the exit-code file.
+        f'echo captured> "{captured_path}"',
+        "echo.",
+        "echo Terminal is being kept open. Press any key to close it.",
+        "pause >nul",
+        "exit /b %OPENCLAW_EXIT%",
+        "",
+    ])
+
+
 def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> None:
     """Remove capture files after the user closes the paused console."""
     try:
@@ -105,22 +125,9 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             exit_path = temp_path / "exit-code.txt"
             captured_path = temp_path / "capture.done"
             script_path = temp_path / "run-command.cmd"
-            script = "\r\n".join([
-                "@echo off",
-                "chcp 65001 >nul",
-                f'({command}) 1> "{stdout_path}" 2> "{stderr_path}"',
-                'set "OPENCLAW_EXIT=%ERRORLEVEL%"',
-                f'echo %OPENCLAW_EXIT%> "{exit_path}"',
-                f'type "{stdout_path}"',
-                f'if exist "{stderr_path}" (echo. & echo [stderr] & type "{stderr_path}")',
-                f'echo captured> "{captured_path}"',
-                "echo.",
-                "echo Terminal is being kept open. Press any key to close it.",
-                "pause >nul",
-                "exit /b %OPENCLAW_EXIT%",
-                "",
-            ])
-            script_path.write_text(script, encoding="utf-8")  # cmd.exe treats a UTF-8 BOM as command text.
+            script = _build_terminal_script(command, stdout_path, stderr_path, exit_path, captured_path)
+            # Plain UTF-8 avoids a BOM that cmd.exe would interpret as command text.
+            script_path.write_text(script, encoding="utf-8")
             process = subprocess.Popen(
                 [cmd, "/d", "/c", str(script_path)],
                 cwd=str(workspace),
@@ -128,6 +135,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 close_fds=True,
             )
 
+            # Wait for capture only; the visible terminal may remain paused afterwards.
             deadline = time.monotonic() + 300
             while not captured_path.exists() and process.poll() is None:
                 if time.monotonic() >= deadline:
