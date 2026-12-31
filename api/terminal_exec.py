@@ -59,9 +59,9 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             # Keep an append-only history of commands submitted through the Bridge.
             # Commands must be single-line (validated above), so each entry stays readable.
             history_path = Path(__file__).resolve().parent.parent / "history.txt"
-            with history_path.open("a", encoding="utf-8", newline="\\n") as history:
+            with history_path.open("a", encoding="utf-8", newline="\n") as history:
                 timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-                history.write(f"{timestamp} | {command}\\n")
+                history.write(f"{timestamp} | {command}\n")
 
             # A short batch wrapper captures the command output, then displays
             # that captured output in the visible console before it closes.
