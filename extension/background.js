@@ -80,12 +80,18 @@ async function isBridgeEnabledForTab(tabId) {
 
 const tabOperationTails = new Map();
 const activePingSubmissions = new Map();
+// Serialize state changes per tab by chaining each operation after the prior
+// promise. A failed operation is swallowed only for queue progression; its own
+// caller still receives the original rejection from `current`.
 function withTabOperation(tabId, operation) {
   const previous = tabOperationTails.get(tabId) || Promise.resolve();
   const current = previous.catch(() => {}).then(operation);
   tabOperationTails.set(tabId, current);
   return current.finally(() => { if (tabOperationTails.get(tabId) === current) tabOperationTails.delete(tabId); });
 }
+// Closing a Bridge must wait for submissions that already passed their
+// final open-state check. Otherwise queue cleanup could run first and a ping
+// POST could recreate the row immediately after it was deleted.
 function waitForActivePingSubmissions(tabId) {
   const active = activePingSubmissions.get(tabId);
   return active?.size ? Promise.all(Array.from(active.values(), item => item.promise)).then(() => undefined) : Promise.resolve();
@@ -127,6 +133,8 @@ async function clearTabPingQueue(tabId) {
     return Number(result.deleted_count) || 0;
   });
 }
+// Cleanup intent is persisted before the API call. If the worker or network
+// stops mid-request, startup/alarm retries can finish the same cleanup later.
 async function retryPendingQueueCleanups(tabId = null) {
   const saved = await chrome.storage.local.get("bridgePendingQueueCleanup");
   const pending = saved.bridgePendingQueueCleanup || {};
@@ -144,6 +152,8 @@ async function retryPendingQueueCleanups(tabId = null) {
     });
   }
 }
+// All open/close transitions share the tab's operation queue with task and
+// ping creation, making the enabled flag and server-side queue cleanup ordered.
 async function setBridgeState(tabId, enabled) {
   return withTabOperation(tabId, async () => {
     if (enabled) {
@@ -384,6 +394,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       try {
+        // Register the active submission while holding the same per-tab lock
+        // used by close. Close then either wins first (and blocks this start),
+        // or waits for this submission to finish before deleting queued pings.
         await withTabOperation(tabId, async () => {
           if (!(await isBridgeEnabledForTab(tabId))) throw new Error("Bridge closed before ping submission.");
           let active = activePingSubmissions.get(tabId);
