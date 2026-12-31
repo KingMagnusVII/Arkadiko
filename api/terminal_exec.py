@@ -178,8 +178,17 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             # Failures before Popen succeeds have no live console to own cleanup.
             # Once launched, the background waiter owns the directory until the
             # paused terminal exits; never delete files while cmd.exe may use them.
-            if temp_path is not None and process is None:
-                shutil.rmtree(temp_path, ignore_errors=True)
+            if temp_path is not None:
+                if process is None:
+                    shutil.rmtree(temp_path, ignore_errors=True)
+                else:
+                    # Popen succeeded but a later capture operation failed. Keep
+                    # files available to the live console, then clean them on exit.
+                    threading.Thread(
+                        target=_cleanup_terminal_directory,
+                        args=(process, temp_path),
+                        daemon=True,
+                    ).start()
             raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
 
         return {
