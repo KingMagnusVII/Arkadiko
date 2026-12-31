@@ -654,15 +654,20 @@
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === "openclaw-bridge-sync-tab-state") {
       enabled = message.enabled === true;
+      taskHistoryReady = false;
+      pingHistoryReady = false;
+      historyHydrationReady = false;
       if (enabled) {
-        seedHistory();
-        seedPingHistory();
-        taskHistoryReady = true;
-        handleContextWindowFull();
-      } else {
-        contextFullClickInProgress = false;
+        prepareHistoryForOpen().then(() => {
+          if (enabled) handleContextWindowFull();
+          sendResponse({ ok: true, enabled, historyReady: historyHydrationReady });
+        }).catch(error => {
+          sendResponse({ ok: false, enabled, error: error.message });
+        });
+        return true;
       }
-      sendResponse({ ok: true, enabled });
+      contextFullClickInProgress = false;
+      sendResponse({ ok: true, enabled, historyReady: false });
       return false;
     }
     if (message?.type === "openclaw-bridge-open") {
