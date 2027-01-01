@@ -406,34 +406,39 @@ async function runTask(taskId, task, tabId, profile) {
       throw new Error("Timed out while waiting for the OpenClaw task result.");
     }
 
-    // If Bridge closed while OpenClaw was running, discard the finished task
-    // and its output instead of recreating a queue item after the purge.
-    if (!(await isBridgeEnabledForTab(tabId))) {
-      await apiRequest("/v1/tasks/" + encodeURIComponent(taskId), { method: "DELETE" }).catch(() => {});
-      return;
-    }
     const report = formatReport(task, result);
-    const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
-    // A profile can be deleted while its task is running. Do not recreate its
-    // saved report after deletion (or attach it to a newly created profile).
-    if (tabProfiles[String(tabId)]?.id !== profile.id) return;
-    const { bridgeProfileResults = {}, bridgeProfileQueuedTasks = {} } =
-      await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
     const profileResult = {
       taskId, task, result, report, profileId: profile.id,
       profileName: profile.name, tabId, receivedAt: new Date().toISOString()
     };
-    const nextQueued = { ...bridgeProfileQueuedTasks };
-    delete nextQueued[profile.id];
-    await chrome.storage.local.set({
-      bridgeProfileResults: { ...bridgeProfileResults, [profile.id]: profileResult },
-      bridgeProfileQueuedTasks: nextQueued,
-      bridgeLastResult: profileResult,
-      bridgeLastStatus: {
-        message: "OpenClaw finished the task for profile " + profile.name + ". Submitting to its originating tab.",
-        kind: "working", profileId: profile.id, tabId
-      }
+    // Serialize the final result write with Bridge close. Without this lock,
+    // a task could pass the open-state check, then recreate its saved output
+    // after close had already purged that profile's storage.
+    const persisted = await withTabOperation(tabId, async () => {
+      if (!(await isBridgeEnabledForTab(tabId))) return false;
+      const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
+      // Do not attach a result to a deleted or replacement profile.
+      if (tabProfiles[String(tabId)]?.id !== profile.id) return false;
+      const { bridgeProfileResults = {}, bridgeProfileQueuedTasks = {} } =
+        await chrome.storage.local.get(["bridgeProfileResults", "bridgeProfileQueuedTasks"]);
+      const nextQueued = { ...bridgeProfileQueuedTasks };
+      delete nextQueued[profile.id];
+      await chrome.storage.local.set({
+        bridgeProfileResults: { ...bridgeProfileResults, [profile.id]: profileResult },
+        bridgeProfileQueuedTasks: nextQueued,
+        bridgeLastResult: profileResult,
+        bridgeLastStatus: {
+          message: "OpenClaw finished the task for profile " + profile.name + ". Submitting to its originating tab.",
+          kind: "working", profileId: profile.id, tabId
+        }
+      });
+      return true;
     });
+    if (!persisted) {
+      // Bridge close or profile deletion won the race; discard the API record.
+      await apiRequest("/v1/tasks/" + encodeURIComponent(taskId), { method: "DELETE" }).catch(() => {});
+      return;
+    }
 
     try {
       const delivery = await chrome.tabs.sendMessage(tabId, {
