@@ -206,18 +206,21 @@ def create_cross_convo_router(
         name = profile_name.strip() if profile_name else None
         stable_id = profile_id.strip() if profile_id else None
         with db_connection() as db:
-            legacy_name_match = """(
-                ? IS NOT NULL AND source_profile_id='' AND target_profile_id=''
-                AND (lower(source_profile_name)=lower(?) OR
-                     lower(target_profile_name)=lower(?))
-            )"""
-            where = """(source_tab_id=? OR target_tab_id=?
-                OR (? IS NOT NULL AND (source_profile_id=? OR target_profile_id=?))
-                OR """ + legacy_name_match + ")"
-            parameters = (
-                tab_id, tab_id, stable_id, stable_id, stable_id,
-                name, name, name,
-            )
+            # Build only the identity predicates that are actually supplied.
+            # This keeps legacy name matching isolated from stable profile IDs.
+            conditions = ["source_tab_id=?", "target_tab_id=?"]
+            parameters: list[Any] = [tab_id, tab_id]
+            if stable_id:
+                conditions.append("(source_profile_id=? OR target_profile_id=?)")
+                parameters.extend((stable_id, stable_id))
+            if name:
+                conditions.append(
+                    "(source_profile_id='' AND target_profile_id='' AND "
+                    "(lower(source_profile_name)=lower(?) OR "
+                    "lower(target_profile_name)=lower(?)))"
+                )
+                parameters.extend((name, name))
+            where = "(" + " OR ".join(conditions) + ")"
             # An in-flight submission has an ambiguous outcome. Preserve it
             # as non-retryable; deleting it could lose a ping ChatGPT accepted.
             db.execute(
