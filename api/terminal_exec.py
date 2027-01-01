@@ -274,6 +274,15 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         """Discard saved terminal output for a tab without removing replay guards."""
         now = datetime.now().astimezone().isoformat()
         with sqlite3.connect(database_path, timeout=30) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
+                request_id TEXT PRIMARY KEY,
+                command TEXT NOT NULL,
+                status TEXT NOT NULL,
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                tab_id INTEGER
+            )""")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(terminal_executions)")}
             if "tab_id" not in columns:
                 db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
