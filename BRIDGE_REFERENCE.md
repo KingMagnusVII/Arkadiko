@@ -71,13 +71,14 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 18. Popup copy and delete controls for the selected profile's latest report.
 19. Editable display names for the selected profile, including profiles belonging to other tabs.
 20. Unauthenticated liveness endpoint.
-22. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, and idempotency protection.
-23. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
+21. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, and idempotency protection.
+22. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
 
 ## 4. Repository layout
 
 ```text
 .gitignore
+.github/workflows/ci.yml
 README.md
 BRIDGE_REFERENCE.md
 context_injection/
