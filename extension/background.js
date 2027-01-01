@@ -303,23 +303,8 @@ async function retryPendingQueueCleanups(tabId = null) {
     const pendingTabId = Number(key);
     if (!Number.isInteger(pendingTabId) || pendingTabId < 0) continue;
 
-    let tabStillOpen = false;
-    try {
-      await chrome.tabs.get(pendingTabId);
-      tabStillOpen = true;
-    } catch {
-      // A missing tab is also eligible for orphaned queue cleanup.
-    }
-    if (tabStillOpen && await isBridgeEnabledForTab(pendingTabId)) {
-      // A later explicit reopen cancels a stale cleanup request.
-      await withTabOperation(pendingTabId, async () => {
-        const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
-        const next = { ...(latest.bridgePendingQueueCleanup || {}) };
-        delete next[key];
-        await chrome.storage.local.set({ bridgePendingQueueCleanup: next });
-      });
-      continue;
-    }
+    // A persisted close intent must survive a quick reopen. setBridgeState()
+    // completes this purge before it allows the tab to become enabled again.
 
     // Do not remove the retry marker while a registered request can still
     // create or finish work after this cleanup pass.
@@ -337,10 +322,23 @@ async function retryPendingQueueCleanups(tabId = null) {
 // Bridge close purges both inbound/outbound pings and task/output queues.
 async function setBridgeState(tabId, enabled, tabClosing = false) {
   return withTabOperation(tabId, async () => {
-    const saved = await chrome.storage.local.get("bridgeTabStates");
-    await chrome.storage.local.set({ bridgeTabStates: { ...(saved.bridgeTabStates || {}), [String(tabId)]: enabled } });
+    const key = String(tabId);
     let clearedPingCount = 0;
     let queueClearError = null;
+    if (enabled) {
+      const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
+      if (pending.bridgePendingQueueCleanup?.[key]) {
+        // Do not let a quick reopen cancel a timed-out close. Wait for any
+        // request that could still recreate work, purge it, then enable Bridge.
+        const operationsFinished = await waitForActiveBridgeOperations(tabId);
+        if (!operationsFinished) {
+          throw new Error("Previous Bridge cleanup is still waiting for an active request. The Bridge remains closed.");
+        }
+        await clearTabPingQueue(tabId);
+      }
+    }
+    const saved = await chrome.storage.local.get("bridgeTabStates");
+    await chrome.storage.local.set({ bridgeTabStates: { ...(saved.bridgeTabStates || {}), [key]: enabled } });
     if (!enabled) {
       const submissionsFinished = await waitForActiveBridgeOperations(tabId);
       if (!submissionsFinished) {
