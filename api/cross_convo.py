@@ -213,7 +213,9 @@ def create_cross_convo_router(
             if stable_id:
                 conditions.append("(source_profile_id=? OR target_profile_id=?)")
                 parameters.extend((stable_id, stable_id))
-            if name:
+            # A stable ID is authoritative. Use display-name matching only
+            # for pre-ID legacy rows when no stable ID was supplied.
+            if name and not stable_id:
                 conditions.append(
                     "(source_profile_id='' AND target_profile_id='' AND "
                     "(lower(source_profile_name)=lower(?) OR "
