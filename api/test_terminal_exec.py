@@ -5,10 +5,22 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from terminal_exec import _build_terminal_script, _read_capture, validate_command
+from pydantic import ValidationError
+
+from terminal_exec import TerminalExecRequest, _build_terminal_script, _read_capture, validate_command
 
 
 class TerminalExecutionTests(unittest.TestCase):
+    def test_execution_requests_require_a_stable_idempotency_key(self):
+        with self.assertRaises(ValidationError):
+            TerminalExecRequest(command="echo hello")
+        with self.assertRaises(ValidationError):
+            TerminalExecRequest(command="echo hello", request_id="not-a-stable-id")
+        request = TerminalExecRequest(
+            command="echo hello", request_id="0123456789abcdef0123456789abcdef"
+        )
+        self.assertEqual(request.request_id, "0123456789abcdef0123456789abcdef")
+
     def test_capture_script_uses_crlf_and_exits_after_writing_marker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
