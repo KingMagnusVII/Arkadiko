@@ -803,9 +803,9 @@
   }
 
   // Each ChatGPT tab checks its own durable inbox. A retained ping whose
-  // Send button is still unavailable is retried once per minute, not on every
-  // inbox poll.
-  const PING_SEND_RETRY_INTERVAL_MS = 60000;
+  // Send button is still unavailable is retried every 10 seconds, not on
+  // every inbox poll.
+  const PING_SEND_RETRY_INTERVAL_MS = 10000;
   const pingSendRetryAfter = new Map();
   let pingInboxPollInProgress = false;
   async function pollPingInbox() {
