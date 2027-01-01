@@ -223,13 +223,25 @@ def create_cross_convo_router(
                     )
                     parameters.append(name)
             where = "(" + " OR ".join(conditions) + ")"
-            # Bridge close is an explicit purge: remove rows in every state,
-            # including uncertain submissions. Tombstones remain so stale
-            # sender turns cannot recreate a deleted ping.
-            cursor = db.execute(
-                "DELETE FROM cross_convo_messages WHERE " + where,
-                parameters,
-            )
+            if both_directions:
+                # Explicit Bridge close is a full purge, including uncertain
+                # submissions and both source/recipient directions.
+                cursor = db.execute(
+                    "DELETE FROM cross_convo_messages WHERE " + where,
+                    parameters,
+                )
+            else:
+                # Orphan cleanup remains conservative: preserve ambiguous sends.
+                db.execute(
+                    "UPDATE cross_convo_messages SET status='uncertain' WHERE " +
+                    where + " AND status='sending'",
+                    parameters,
+                )
+                cursor = db.execute(
+                    "DELETE FROM cross_convo_messages WHERE " + where +
+                    " AND status IN ('queued', 'reserved')",
+                    parameters,
+                )
             deleted_count = cursor.rowcount
             # Keep idempotency tombstones even after the recipient queue is
             # cleared. The sender can replay an assistant turn after a reload
