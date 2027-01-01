@@ -802,11 +802,10 @@
     return context;
   }
 
-  // Each ChatGPT tab checks its own durable inbox. A retained ping whose
-  // Send button is still unavailable is retried every 10 seconds, not on
-  // every inbox poll.
+  // Each ChatGPT tab checks its durable inbox every 1.5 seconds. A delivery
+  // attempt waits up to 10 seconds for Send; after timeout, the next inbox poll
+  // immediately retries the same queued item without reinserting its draft.
   const PING_SEND_RETRY_INTERVAL_MS = 10000;
-  const pingSendRetryAfter = new Map();
   let pingInboxPollInProgress = false;
   async function pollPingInbox() {
     // Receiving queued messages is independent of outgoing-history hydration.
@@ -836,7 +835,6 @@
       const inbox = inboxResult.messages || [];
       for (const item of inbox) {
         if (!stateReady || !enabled) break;
-        if ((pingSendRetryAfter.get(item.message_id) || 0) > Date.now()) continue;
         const currentComposer = findComposer();
         if (!currentComposer) break;
         try {
@@ -858,12 +856,14 @@
           const addressedMessage =
             "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
-          pingSendRetryAfter.delete(item.message_id);
         } catch (error) {
-          if (error.message.includes("Ping is safely retained in the recipient composer.")) {
-            pingSendRetryAfter.set(item.message_id, Date.now() + PING_SEND_RETRY_INTERVAL_MS);
-          }
-          await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
+          const detail = error && typeof error.message === "string" && error.message
+            ? error.message : String(error || "Unknown delivery error");
+          await reportStatus(
+            "Cross-chat ping " + item.message_id + " is still queued: " + detail +
+            " The retained composer text was not cleared; the next inbox poll will retry safely.",
+            "error"
+          );
           // Do not let one blocked or malformed inbox item cause permanent
           // head-of-line blocking for later independent pings. Each delivery
           // attempt is isolated; a failed item remains queued for a later poll.
