@@ -125,6 +125,26 @@ class TabProfileTests(unittest.TestCase):
         self.assertEqual(raised.exception.headers["Retry-After"], "2")
         self.assertIn("database is busy", raised.exception.detail.lower())
 
+    def test_profile_queue_cleanup_reports_unexpected_failures(self):
+        @contextmanager
+        def broken_connection():
+            raise ValueError("unexpected connection failure")
+            yield
+
+        router = create_profile_router(broken_connection, dict, lambda: None)
+        endpoint = next(
+            route.endpoint
+            for route in router.routes
+            if getattr(route, "path", None) == "/v1/profiles/{profile_id}/tasks/queue"
+        )
+
+        with self.assertRaises(HTTPException) as raised:
+            endpoint("profile-a", tab_id=476811993)
+
+        self.assertEqual(raised.exception.status_code, 500)
+        self.assertIn("ValueError", raised.exception.detail)
+        self.assertIn("Bridge API log", raised.exception.detail)
+
     def test_profile_queue_cleanup_preserves_running_and_other_tabs(self):
         db = sqlite3.connect(":memory:")
         db.execute(
