@@ -670,7 +670,7 @@
       send = await waitFor(() => {
         const button = findSendButton(composer);
         return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
-      }, 300000, "Ping is safely retained in the recipient composer. Waiting for ChatGPT's Send button to become available; the queue item remains pending.");
+      }, PING_SEND_RETRY_INTERVAL_MS, "Ping is safely retained in the recipient composer. Waiting for ChatGPT's Send button to become available; the queue item remains pending.");
 
       const ack = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-ack-ping",
@@ -802,8 +802,11 @@
     return context;
   }
 
-  // Each ChatGPT tab checks its own durable inbox. Busy tabs and tabs with
-  // an unfinished draft leave messages queued for a later poll.
+  // Each ChatGPT tab checks its own durable inbox. A retained ping whose
+  // Send button is still unavailable is retried once per minute, not on every
+  // inbox poll.
+  const PING_SEND_RETRY_INTERVAL_MS = 60000;
+  const pingSendRetryAfter = new Map();
   let pingInboxPollInProgress = false;
   async function pollPingInbox() {
     // Receiving queued messages is independent of outgoing-history hydration.
@@ -833,6 +836,7 @@
       const inbox = inboxResult.messages || [];
       for (const item of inbox) {
         if (!stateReady || !enabled) break;
+        if ((pingSendRetryAfter.get(item.message_id) || 0) > Date.now()) continue;
         const currentComposer = findComposer();
         if (!currentComposer) break;
         try {
@@ -854,7 +858,11 @@
           const addressedMessage =
             "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
+          pingSendRetryAfter.delete(item.message_id);
         } catch (error) {
+          if (error.message.includes("Ping is safely retained in the recipient composer.")) {
+            pingSendRetryAfter.set(item.message_id, Date.now() + PING_SEND_RETRY_INTERVAL_MS);
+          }
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
           // Do not let one blocked or malformed inbox item cause permanent
           // head-of-line blocking for later independent pings. Each delivery
