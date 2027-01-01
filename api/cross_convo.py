@@ -241,30 +241,11 @@ def create_cross_convo_router(
                 parameters,
             )
             deleted_count = cursor.rowcount
-            # Only tombstones for safely cancelled, not-yet-submitted rows are
-            # removed. Uncertain rows retain their idempotency history.
-            if message_ids:
-                placeholders = ",".join("?" for _ in message_ids)
-                db.execute(
-                    f"DELETE FROM cross_convo_dedup WHERE message_id IN ({placeholders})",
-                    message_ids,
-                )
-            # Also remove completed tombstones for this profile, but retain
-            # dedup records attached to in-flight/uncertain rows.
-            matching_dedup = db.execute(
-                "SELECT message_id FROM cross_convo_dedup WHERE " + where,
-                parameters,
-            ).fetchall()
-            for item in matching_dedup:
-                still_queued = db.execute(
-                    "SELECT 1 FROM cross_convo_messages WHERE message_id=?",
-                    (item["message_id"],),
-                ).fetchone()
-                if not still_queued:
-                    db.execute(
-                        "DELETE FROM cross_convo_dedup WHERE message_id=?",
-                        (item["message_id"],),
-                    )
+            # Keep idempotency tombstones even after the recipient queue is
+            # cleared. The sender can replay an assistant turn after a reload
+            # or a lost POST response; deleting this record would let that old
+            # turn recreate a ping that was already delivered or cancelled.
+            # Tombstones are intentionally independent of browser tab IDs.
         return {"tab_id": tab_id, "deleted_count": deleted_count}
 
     @router.get("/v1/cross-convo/inbox", dependencies=[Depends(require_token)])
