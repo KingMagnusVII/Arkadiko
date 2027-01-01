@@ -15,11 +15,13 @@ class TerminalExecutionTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             TerminalExecRequest(command="echo hello")
         with self.assertRaises(ValidationError):
-            TerminalExecRequest(command="echo hello", request_id="not-a-stable-id")
+            TerminalExecRequest(command="echo hello", request_id="not-a-stable-id", tab_id=7)
         request = TerminalExecRequest(
-            command="echo hello", request_id="0123456789abcdef0123456789abcdef"
+            command="echo hello", request_id="0123456789abcdef0123456789abcdef",
+            tab_id=7
         )
         self.assertEqual(request.request_id, "0123456789abcdef0123456789abcdef")
+        self.assertEqual(request.tab_id, 7)
 
     def test_capture_script_uses_crlf_and_exits_after_writing_marker(self):
         with tempfile.TemporaryDirectory() as directory:
