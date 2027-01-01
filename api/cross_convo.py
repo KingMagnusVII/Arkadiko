@@ -196,32 +196,32 @@ def create_cross_convo_router(
         profile_name: str | None = None,
         profile_id: str | None = None,
     ) -> dict[str, int]:
-        """Clear not-yet-submitted pings tied to this tab or stable profile ID.
+        """Clear incoming pings addressed to a tab/profile that has closed.
 
-        Queued/reserved rows are safe to remove. A row already in 'sending'
-        has an unknown ChatGPT submission outcome, so preserve it as 'uncertain'
-        as non-retryable rather than risking duplicate delivery.
+        Outbound pings belong to their recipients, not the sender tab. Keep
+        those queued messages deliverable even if the sender closes its tab.
+        Queued/reserved inbound rows are safe to remove. A row already in
+        'sending' has an unknown ChatGPT submission outcome, so preserve it as
+        'uncertain' rather than risking duplicate delivery.
         Profile-name matching is retained only for legacy rows.
         """
         name = profile_name.strip() if profile_name else None
         stable_id = profile_id.strip() if profile_id else None
         with db_connection() as db:
-            # Build only the identity predicates that are actually supplied.
-            # This keeps legacy name matching isolated from stable profile IDs.
-            conditions = ["source_tab_id=?", "target_tab_id=?"]
-            parameters: list[Any] = [tab_id, tab_id]
+            # Cleanup is recipient-scoped: closing a sender must not cancel
+            # messages that are already waiting in another tab's inbox.
+            conditions = ["target_tab_id=?"]
+            parameters: list[Any] = [tab_id]
             if stable_id:
-                conditions.append("(source_profile_id=? OR target_profile_id=?)")
-                parameters.extend((stable_id, stable_id))
+                conditions.append("target_profile_id=?")
+                parameters.append(stable_id)
             # A stable ID is authoritative. Use display-name matching only
-            # for pre-ID legacy rows when no stable ID was supplied.
+            # for pre-ID legacy recipient rows when no stable ID was supplied.
             if name and not stable_id:
                 conditions.append(
-                    "(source_profile_id='' AND target_profile_id='' AND "
-                    "(lower(source_profile_name)=lower(?) OR "
-                    "lower(target_profile_name)=lower(?)))"
+                    "(target_profile_id='' AND lower(target_profile_name)=lower(?))"
                 )
-                parameters.extend((name, name))
+                parameters.append(name)
             where = "(" + " OR ".join(conditions) + ")"
             # An in-flight submission has an ambiguous outcome. Preserve it
             # as non-retryable; deleting it could lose a ping ChatGPT accepted.

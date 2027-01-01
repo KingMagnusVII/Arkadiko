@@ -503,6 +503,28 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+    def test_closing_sender_preserves_outbound_ping_for_recipient(self):
+        send = self._endpoint("/v1/cross-convo/messages")
+        send(PingRequest(
+            source_tab_id=1, target_tab_id=2,
+            source_profile_name="Main", target_profile_name="Magnus",
+            source_profile_id="sender-profile", target_profile_id="recipient-profile",
+            message="deliver after sender closes", message_id="sender-close",
+        ))
+
+        clear_queue = self._endpoint("/v1/cross-convo/queue")
+        result = clear_queue(
+            tab_id=1, profile_name="Main", profile_id="sender-profile"
+        )
+
+        self.assertEqual(result["deleted_count"], 0)
+        row = self.db.execute(
+            "SELECT status FROM cross_convo_messages WHERE message_id='sender-close'"
+        ).fetchone()
+        self.assertEqual(row["status"], "queued")
+        inbox = self._endpoint("/v1/cross-convo/inbox")(tab_id=2, limit=10)
+        self.assertIn("sender-close", {item["message_id"] for item in inbox})
+
     def test_reserved_ping_can_be_released_back_to_inbox(self):
         send = self._endpoint("/v1/cross-convo/messages")
         send(PingRequest(

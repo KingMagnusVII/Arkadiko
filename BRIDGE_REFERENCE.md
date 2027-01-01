@@ -274,3 +274,6 @@ The API implementation is `api/terminal_exec.py`, registered from `api/main.py` 
 ### Cross-chat queue persistence
 
 Closing or reopening a Bridge does not delete queued pings. A reservation safely aborted before submission is released back to the inbox. Once a ping enters the sending state, it is never automatically re-queued after an uncertain outcome. Safely cancellable messages are cleaned up only when their browser tab is actually closed.
+
+
+Closing the sender's browser tab does not cancel outbound pings already queued for another recipient. Tab-close cleanup is scoped to messages addressed to the closed tab.
