@@ -1,7 +1,7 @@
 """Cross-conversation message queue for named ChatGPT tab profiles.
 
-Messages are persisted in SQLite until the receiving tab confirms that ChatGPT
-accepted the message. A busy tab simply leaves its inbox item queued.
+Messages are persisted in SQLite until the recipient starts submission. A busy
+tab leaves its inbox item queued; ambiguous submissions are not retried.
 """
 
 from __future__ import annotations
@@ -392,7 +392,7 @@ def create_cross_convo_router(
     def complete_message(
         message_id: str, body: AcknowledgeRequest
     ) -> dict[str, Any]:
-        """Remove a ping after the recipient confirms ChatGPT accepted it."""
+        """Remove a ping after the recipient starts its ChatGPT submission."""
         with db_connection() as db:
             # Remove the delivery row, but retain its idempotency key. A sender
             # may retry after losing the original HTTP response; the tombstone
