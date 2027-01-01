@@ -193,14 +193,14 @@ def create_cross_convo_router(
     @router.delete("/v1/cross-convo/queue", dependencies=[Depends(require_token)])
     def clear_tab_queue(
         tab_id: int = Query(ge=0),
-        profile_name: str | None = Query(default=None, min_length=1, max_length=80),
-        profile_id: str | None = Query(default=None, min_length=1, max_length=80),
+        profile_name: str | None = None,
+        profile_id: str | None = None,
     ) -> dict[str, int]:
         """Clear not-yet-submitted pings tied to this tab or stable profile ID.
 
         Queued/reserved rows are safe to remove. A row already in 'sending'
         has an unknown ChatGPT submission outcome, so preserve it as 'uncertain'
-        for explicit review rather than silently losing a possibly delivered ping.
+        as non-retryable rather than risking duplicate delivery.
         Profile-name matching is retained only for legacy rows.
         """
         name = profile_name.strip() if profile_name else None
@@ -211,15 +211,15 @@ def create_cross_convo_router(
                 AND (lower(source_profile_name)=lower(?) OR
                      lower(target_profile_name)=lower(?))
             )"""
-            where = """source_tab_id=? OR target_tab_id=?
+            where = """(source_tab_id=? OR target_tab_id=?
                 OR (? IS NOT NULL AND (source_profile_id=? OR target_profile_id=?))
-                OR """ + legacy_name_match
+                OR """ + legacy_name_match + ")"
             parameters = (
                 tab_id, tab_id, stable_id, stable_id, stable_id,
                 name, name, name,
             )
             # An in-flight submission has an ambiguous outcome. Preserve it
-            # for review; deleting it here could lose a ping ChatGPT accepted.
+            # as non-retryable; deleting it could lose a ping ChatGPT accepted.
             db.execute(
                 "UPDATE cross_convo_messages SET status='uncertain' WHERE " +
                 where + " AND status='sending'",
@@ -245,7 +245,7 @@ def create_cross_convo_router(
                     message_ids,
                 )
             # Also remove completed tombstones for this profile, but retain
-            # dedup records attached to in-flight/uncertain rows for review.
+            # dedup records attached to in-flight/uncertain rows.
             matching_dedup = db.execute(
                 "SELECT message_id FROM cross_convo_dedup WHERE " + where,
                 parameters,
@@ -271,7 +271,7 @@ def create_cross_convo_router(
         with db_connection() as db:
             # A stale reservation has an unknown owner/outcome. Do not
             # automatically requeue it: the original sender may still resume.
-            # Move it to the explicit-review queue instead.
+            # Move it to a non-retryable state instead.
             stale_cutoff = (
                 datetime.now(timezone.utc) - timedelta(minutes=2)
             ).isoformat()
