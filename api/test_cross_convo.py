@@ -300,7 +300,7 @@ class CrossConvoReservationTests(unittest.TestCase):
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-reserved'"
         ).fetchone())
 
-    def test_profile_close_removes_completed_dedup_tombstones_after_tab_id_changes(self):
+    def test_profile_close_preserves_completed_dedup_tombstones_after_tab_id_changes(self):
         # A completed ping has no queue row, only its dedup tombstone. The
         # browser tab ID may have changed, so cleanup must also match profile.
         self.db.execute(
@@ -316,8 +316,25 @@ class CrossConvoReservationTests(unittest.TestCase):
         result = clear_queue(tab_id=99, profile_name="Magnus")
 
         self.assertEqual(result["deleted_count"], 0)
-        self.assertIsNone(self.db.execute(
+        self.assertIsNotNone(self.db.execute(
             "SELECT 1 FROM cross_convo_dedup WHERE message_id='completed-old-tab'"
+        ).fetchone())
+
+        # A stale sender retry after recipient cleanup must not recreate the
+        # old ping, even when the browser tab ID has changed.
+        send = self._endpoint("/v1/cross-convo/messages")
+        replay = send(PingRequest(
+            source_tab_id=11,
+            target_tab_id=22,
+            source_profile_name="Main",
+            target_profile_name="Magnus",
+            message="hello",
+            message_id="completed-old-tab",
+        ))
+        self.assertTrue(replay["duplicate"])
+        self.assertEqual(replay["status"], "already_processed_or_cancelled")
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='completed-old-tab'"
         ).fetchone())
 
     def test_legacy_ping_retry_backfills_stable_profile_ids(self):
