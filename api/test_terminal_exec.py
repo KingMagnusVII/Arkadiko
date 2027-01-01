@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from pydantic import ValidationError
 
-from terminal_exec import TerminalExecRequest, _build_terminal_script, _read_capture, clear_terminal_output, validate_command
+from terminal_exec import TerminalExecRequest, _build_terminal_script, _read_capture, clear_terminal_output, store_terminal_result, validate_command
 
 
 class TerminalExecutionTests(unittest.TestCase):
@@ -69,6 +69,31 @@ class TerminalExecutionTests(unittest.TestCase):
             with sqlite3.connect(database) as db:
                 columns = {row[1] for row in db.execute("PRAGMA table_info(terminal_executions)")}
             self.assertIn("tab_id", columns)
+
+    def test_terminal_queue_cleanup_tombstones_running_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "nested" / "bridge.sqlite3"
+            database.parent.mkdir()
+            with sqlite3.connect(database) as db:
+                db.execute("CREATE TABLE terminal_executions (request_id TEXT PRIMARY KEY, command TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, tab_id INTEGER)")
+                db.execute("INSERT INTO terminal_executions VALUES ('running-id', 'echo work', 'running', NULL, 'c', 'u', 7)")
+
+            self.assertEqual(clear_terminal_output(database, 7), 1)
+            # A command that finishes after Bridge close must not resurrect output.
+            self.assertFalse(store_terminal_result(database, "running-id", {
+                "status": "completed", "stdout": "late output"
+            }))
+            with sqlite3.connect(database) as db:
+                row = db.execute(
+                    "SELECT status, result_json FROM terminal_executions WHERE request_id='running-id'"
+                ).fetchone()
+            self.assertEqual(row, ("cleared", None))
+
+    def test_terminal_queue_cleanup_creates_missing_database_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "not-created" / "bridge.sqlite3"
+            self.assertEqual(clear_terminal_output(database, 7), 0)
+            self.assertTrue(database.exists())
 
     def test_terminal_queue_cleanup_migrates_legacy_ledger(self):
         with tempfile.TemporaryDirectory() as directory:
