@@ -556,15 +556,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const tabId = sender.tab?.id;
         const command = String(message.command || "").trim();
+        const requestId = String(message.requestId || "");
         if (!Number.isInteger(tabId)) throw new Error("Could not identify the ChatGPT tab requesting terminal execution.");
         if (!(await isBridgeEnabledForTab(tabId))) throw new Error("Open the Bridge in this tab before using terminal execution.");
         if (!command) throw new Error("A terminal command is required.");
+        if (!/^[a-f0-9]{32}$/.test(requestId)) throw new Error("A stable terminal execution ID is required.");
         await beginTerminalProgress(tabId, command);
         await updateTerminalProgress(tabId, "executing", "Executing command in the local terminal…");
         apiRequestStarted = true;
         const result = await apiRequest("/v1/terminal/execute", {
           method: "POST",
-          body: JSON.stringify({ command })
+          body: JSON.stringify({ command, request_id: requestId })
         });
         await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
         if (!result || typeof result !== "object" ||
