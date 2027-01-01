@@ -273,24 +273,39 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     def clear_terminal_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
         """Discard saved terminal output for a tab without removing replay guards."""
         now = datetime.now().astimezone().isoformat()
-        with sqlite3.connect(database_path, timeout=30) as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
-                request_id TEXT PRIMARY KEY,
-                command TEXT NOT NULL,
-                status TEXT NOT NULL,
-                result_json TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                tab_id INTEGER
-            )""")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(terminal_executions)")}
-            if "tab_id" not in columns:
-                db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
-            cursor = db.execute(
-                "UPDATE terminal_executions SET status='cleared', result_json=NULL, updated_at=? "
-                "WHERE tab_id=? AND result_json IS NOT NULL",
-                (now, tab_id),
-            )
-        return {"tab_id": tab_id, "cleared_count": cursor.rowcount}
+        try:
+            with sqlite3.connect(database_path, timeout=30) as db:
+                # Acquire the write lock before checking/migrating the schema.
+                # This prevents two simultaneous Bridge-close requests from
+                # both attempting the same ALTER TABLE migration.
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
+                    request_id TEXT PRIMARY KEY,
+                    command TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result_json TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    tab_id INTEGER
+                )""")
+                columns = {
+                    row["name"]
+                    for row in db.execute("PRAGMA table_info(terminal_executions)")
+                }
+                if "tab_id" not in columns:
+                    db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
+                cursor = db.execute(
+                    "UPDATE terminal_executions SET status='cleared', result_json=NULL, updated_at=? "
+                    "WHERE tab_id=? AND result_json IS NOT NULL",
+                    (now, tab_id),
+                )
+                cleared_count = cursor.rowcount
+            return {"tab_id": tab_id, "cleared_count": cleared_count}
+        except sqlite3.Error as exc:
+            logger.exception("Could not clear terminal output for tab %s", tab_id)
+            raise HTTPException(
+                status_code=503,
+                detail="Terminal output cleanup is temporarily unavailable; retry Bridge close.",
+            ) from exc
 
     return router
