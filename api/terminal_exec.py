@@ -102,32 +102,49 @@ def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> N
         shutil.rmtree(directory, ignore_errors=True)
 
 
+def ensure_terminal_ledger(db: sqlite3.Connection) -> None:
+    """Create and migrate the execution ledger while the caller holds a write lock."""
+    db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
+        request_id TEXT PRIMARY KEY,
+        command TEXT NOT NULL,
+        status TEXT NOT NULL,
+        result_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        tab_id INTEGER
+    )""")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(terminal_executions)")}
+    if "tab_id" not in columns:
+        db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
+
+
+def store_terminal_result(
+    database_path: Path, request_id: str, result: dict[str, object]
+) -> bool:
+    """Persist a result only while its execution has not been cleared."""
+    now = datetime.now().astimezone().isoformat()
+    with sqlite3.connect(database_path, timeout=30) as db:
+        db.execute("BEGIN IMMEDIATE")
+        cursor = db.execute(
+            "UPDATE terminal_executions SET status=?, result_json=?, updated_at=? "
+            "WHERE request_id=? AND status='running'",
+            (str(result.get("status", "failed")), json.dumps(result), now, request_id),
+        )
+        return cursor.rowcount == 1
+
+
 def clear_terminal_output(database_path: Path, tab_id: int) -> int:
-    """Clear one tab's stored output while retaining durable replay guards."""
+    """Clear saved and in-flight output while retaining durable replay guards."""
+    database_path.parent.mkdir(parents=True, exist_ok=True)
     now = datetime.now().astimezone().isoformat()
     with sqlite3.connect(database_path, timeout=30) as db:
         db.row_factory = sqlite3.Row
-        # Acquire the write lock before checking/migrating the schema. This
-        # prevents concurrent Bridge-close requests racing the same migration.
+        # Lock before schema work so startup and cleanup migrations cannot race.
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
-            request_id TEXT PRIMARY KEY,
-            command TEXT NOT NULL,
-            status TEXT NOT NULL,
-            result_json TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            tab_id INTEGER
-        )""")
-        columns = {
-            row["name"]
-            for row in db.execute("PRAGMA table_info(terminal_executions)")
-        }
-        if "tab_id" not in columns:
-            db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
+        ensure_terminal_ledger(db)
         cursor = db.execute(
             "UPDATE terminal_executions SET status='cleared', result_json=NULL, updated_at=? "
-            "WHERE tab_id=? AND result_json IS NOT NULL",
+            "WHERE tab_id=? AND status!='cleared'",
             (now, tab_id),
         )
         return cursor.rowcount
@@ -144,29 +161,21 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         database_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(database_path, timeout=30) as db:
             db.row_factory = sqlite3.Row
-            db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
-                request_id TEXT PRIMARY KEY,
-                command TEXT NOT NULL,
-                status TEXT NOT NULL,
-                result_json TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                tab_id INTEGER
-            )""")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(terminal_executions)")}
-            if "tab_id" not in columns:
-                db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
+            # Claim the write lock before schema creation/migration and lookup.
             db.execute("BEGIN IMMEDIATE")
+            ensure_terminal_ledger(db)
             row = db.execute(
-                "SELECT command, status, result_json FROM terminal_executions WHERE request_id=?",
+                "SELECT command, status, result_json, tab_id FROM terminal_executions WHERE request_id=?",
                 (request_id,),
             ).fetchone()
             if row is not None:
                 if row["command"] != command:
                     raise HTTPException(status_code=409, detail="Execution ID was already used for a different command.")
-                if row["result_json"]:
+                if row["tab_id"] is not None and row["tab_id"] != tab_id:
+                    raise HTTPException(status_code=409, detail="Execution ID belongs to a different Bridge tab.")
+                if row["result_json"] and row["status"] != "cleared":
                     return json.loads(row["result_json"])
-                raise HTTPException(status_code=409, detail="This execution ID is already running or has an unknown outcome; it will not be launched again.")
+                raise HTTPException(status_code=409, detail="This execution ID is already running, cleared, or has an unknown outcome; it will not be launched again.")
             now = datetime.now().astimezone().isoformat()
             db.execute(
                 "INSERT INTO terminal_executions(request_id, command, status, created_at, updated_at, tab_id) VALUES (?, ?, 'running', ?, ?, ?)",
@@ -174,13 +183,8 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
             )
             return None
 
-    def store_execution(request_id: str, result: dict[str, object]) -> None:
-        now = datetime.now().astimezone().isoformat()
-        with sqlite3.connect(database_path, timeout=30) as db:
-            db.execute(
-                "UPDATE terminal_executions SET status=?, result_json=?, updated_at=? WHERE request_id=?",
-                (str(result.get("status", "failed")), json.dumps(result), now, request_id),
-            )
+    def store_execution(request_id: str, result: dict[str, object]) -> bool:
+        return store_terminal_result(database_path, request_id, result)
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
 
     @router.post("/execute", dependencies=[Depends(require_token)])
