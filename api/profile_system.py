@@ -6,11 +6,15 @@ report presentation remain in the extension.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from typing import Any, Callable, ContextManager
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
+
+
+logger = logging.getLogger(__name__)
 
 
 class ProfileTaskFields(BaseModel):
@@ -128,9 +132,47 @@ def create_profile_router(
         A running OpenClaw process is not force-killed. Its record remains so
         an in-flight external operation is never mistaken for a cancelled one.
         """
-        with db_connection() as db:
-            deleted, running = clear_profile_task_rows(db, profile_id, tab_id)
-        return {"profile_id": profile_id, "tab_id": tab_id,
-                "deleted_count": deleted, "running_count": running}
+        try:
+            with db_connection() as db:
+                deleted, running = clear_profile_task_rows(db, profile_id, tab_id)
+        except sqlite3.OperationalError as exc:
+            # SQLite can reject BEGIN IMMEDIATE when another request currently
+            # owns the write lock. Return a retryable response instead of an
+            # opaque 500; the transaction context rolls back before this runs.
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                logger.warning(
+                    "Profile task queue cleanup is temporarily blocked "
+                    "(profile=%s, tab=%s): %s",
+                    profile_id, tab_id, exc,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail="The task database is busy. Retry queue cleanup shortly.",
+                    headers={"Retry-After": "2"},
+                ) from exc
+            logger.exception(
+                "Profile task queue cleanup failed (profile=%s, tab=%s)",
+                profile_id, tab_id,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Profile task queue cleanup failed. Check the Bridge API log.",
+            ) from exc
+        except sqlite3.Error as exc:
+            logger.exception(
+                "Profile task queue database error (profile=%s, tab=%s)",
+                profile_id, tab_id,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Profile task queue database error. Check the Bridge API log.",
+            ) from exc
+
+        return {
+            "profile_id": profile_id,
+            "tab_id": tab_id,
+            "deleted_count": deleted,
+            "running_count": running,
+        }
 
     return router
