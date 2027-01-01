@@ -756,7 +756,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // A browser tab closing also closes its Bridge. Clear safely cancellable
-// pings and preserve any in-flight submission as uncertain for later review.
+// pings and preserve any in-flight submission as uncertain to prevent retries.
 chrome.alarms.create("bridge-ping-cleanup-retry", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === "bridge-ping-cleanup-retry") {
