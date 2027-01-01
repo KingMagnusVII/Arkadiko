@@ -312,7 +312,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         try:
             cleared_count = clear_terminal_output(database_path, tab_id)
             return {"tab_id": tab_id, "cleared_count": cleared_count}
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError) as exc:
             logger.exception("Could not clear terminal output for tab %s", tab_id)
             raise HTTPException(
                 status_code=503,
