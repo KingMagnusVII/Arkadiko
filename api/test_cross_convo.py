@@ -300,6 +300,41 @@ class CrossConvoReservationTests(unittest.TestCase):
             "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-reserved'"
         ).fetchone())
 
+    def test_bridge_close_purges_inbound_and_outbound_pings_in_all_states(self):
+        self.db.execute(
+            """INSERT INTO cross_convo_messages(
+                message_id, source_tab_id, target_tab_id, source_profile_id,
+                target_profile_id, message, status, created_at
+            ) VALUES ('outbound-ping', 2, 3, 'closing-profile',
+                      'other-profile', 'outbound', 'sending', ?)""",
+            (utc_now(),),
+        )
+        self.db.execute(
+            """INSERT INTO cross_convo_dedup(
+                message_id, source_tab_id, target_tab_id, source_profile_id,
+                target_profile_id, message, created_at
+            ) VALUES ('outbound-ping', 2, 3, 'closing-profile',
+                      'other-profile', 'outbound', ?)""",
+            (utc_now(),),
+        )
+        self.db.commit()
+
+        clear_queue = self._endpoint("/v1/cross-convo/queue")
+        result = clear_queue(
+            tab_id=1, profile_id="closing-profile", both_directions=True
+        )
+
+        self.assertEqual(result["deleted_count"], 2)
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
+        ).fetchone())
+        self.assertIsNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_messages WHERE message_id='outbound-ping'"
+        ).fetchone())
+        self.assertIsNotNone(self.db.execute(
+            "SELECT 1 FROM cross_convo_dedup WHERE message_id='outbound-ping'"
+        ).fetchone())
+
     def test_profile_close_preserves_completed_dedup_tombstones_after_tab_id_changes(self):
         # A completed ping has no queue row, only its dedup tombstone. The
         # browser tab ID may have changed, so cleanup must also match profile.
