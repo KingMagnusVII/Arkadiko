@@ -172,6 +172,22 @@ def create_profile_router(
                 status_code=500,
                 detail="Profile task queue database error. Check the Bridge API log.",
             ) from exc
+        except Exception as exc:
+            # FastAPI otherwise replaces unexpected failures with the opaque
+            # "Internal Server Error" response seen by the extension. Keep the
+            # traceback in the API log and return a stable diagnostic message.
+            logger.exception(
+                "Unexpected profile task queue cleanup failure "
+                "(profile=%s, tab=%s)",
+                profile_id, tab_id,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Unexpected profile task queue cleanup failure "
+                    f"({type(exc).__name__}). Check the Bridge API log."
+                ),
+            ) from exc
 
         return {
             "profile_id": profile_id,
