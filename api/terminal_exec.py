@@ -1,6 +1,6 @@
 """Run tagged commands in a separate local Windows terminal."""
 from __future__ import annotations
-import json, os, re, shlex, shutil, sqlite3, subprocess, tempfile, threading, time
+import json, logging, os, re, shlex, shutil, sqlite3, subprocess, tempfile, threading, time
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -46,6 +46,8 @@ def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
         if name in DENIED_COMMANDS:
             raise HTTPException(status_code=403, detail=f"{name} is blocked by the terminal denylist.")
     return value, None
+
+logger = logging.getLogger(__name__)
 
 MAX_CAPTURE_BYTES = 64 * 1024
 
@@ -98,6 +100,36 @@ def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> N
         process.wait()
     finally:
         shutil.rmtree(directory, ignore_errors=True)
+
+
+def clear_terminal_output(database_path: Path, tab_id: int) -> int:
+    """Clear one tab's stored output while retaining durable replay guards."""
+    now = datetime.now().astimezone().isoformat()
+    with sqlite3.connect(database_path, timeout=30) as db:
+        # Acquire the write lock before checking/migrating the schema. This
+        # prevents concurrent Bridge-close requests racing the same migration.
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
+            request_id TEXT PRIMARY KEY,
+            command TEXT NOT NULL,
+            status TEXT NOT NULL,
+            result_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            tab_id INTEGER
+        )""")
+        columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(terminal_executions)")
+        }
+        if "tab_id" not in columns:
+            db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
+        cursor = db.execute(
+            "UPDATE terminal_executions SET status='cleared', result_json=NULL, updated_at=? "
+            "WHERE tab_id=? AND result_json IS NOT NULL",
+            (now, tab_id),
+        )
+        return cursor.rowcount
 
 
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
@@ -272,34 +304,8 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
     @router.delete("/queue", dependencies=[Depends(require_token)])
     def clear_terminal_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
         """Discard saved terminal output for a tab without removing replay guards."""
-        now = datetime.now().astimezone().isoformat()
         try:
-            with sqlite3.connect(database_path, timeout=30) as db:
-                # Acquire the write lock before checking/migrating the schema.
-                # This prevents two simultaneous Bridge-close requests from
-                # both attempting the same ALTER TABLE migration.
-                db.execute("BEGIN IMMEDIATE")
-                db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
-                    request_id TEXT PRIMARY KEY,
-                    command TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    result_json TEXT,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL,
-                    tab_id INTEGER
-                )""")
-                columns = {
-                    row["name"]
-                    for row in db.execute("PRAGMA table_info(terminal_executions)")
-                }
-                if "tab_id" not in columns:
-                    db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
-                cursor = db.execute(
-                    "UPDATE terminal_executions SET status='cleared', result_json=NULL, updated_at=? "
-                    "WHERE tab_id=? AND result_json IS NOT NULL",
-                    (now, tab_id),
-                )
-                cleared_count = cursor.rowcount
+            cleared_count = clear_terminal_output(database_path, tab_id)
             return {"tab_id": tab_id, "cleared_count": cleared_count}
         except sqlite3.Error as exc:
             logger.exception("Could not clear terminal output for tab %s", tab_id)
