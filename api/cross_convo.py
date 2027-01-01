@@ -195,49 +195,39 @@ def create_cross_convo_router(
         tab_id: int = Query(ge=0),
         profile_name: str | None = None,
         profile_id: str | None = None,
+        both_directions: bool = Query(default=False),
     ) -> dict[str, int]:
-        """Clear incoming pings addressed to a tab/profile that has closed.
+        """Clear queued pings for a tab, optionally in both directions.
 
-        Outbound pings belong to their recipients, not the sender tab. Keep
-        those queued messages deliverable even if the sender closes its tab.
-        Queued/reserved inbound rows are safe to remove. A row already in
-        'sending' has an unknown ChatGPT submission outcome, so preserve it as
-        'uncertain' rather than risking duplicate delivery.
-        Profile-name matching is retained only for legacy rows.
+        Ordinary orphan cleanup remains recipient-scoped. An explicit Bridge
+        close requests both_directions so outbound and inbound queue rows are
+        removed together. Deduplication tombstones remain to block stale replay.
         """
         name = profile_name.strip() if profile_name else None
         stable_id = profile_id.strip() if profile_id else None
         with db_connection() as db:
             # Cleanup is recipient-scoped: closing a sender must not cancel
             # messages that are already waiting in another tab's inbox.
-            conditions = ["target_tab_id=?"]
-            parameters: list[Any] = [tab_id]
-            if stable_id:
-                conditions.append("target_profile_id=?")
-                parameters.append(stable_id)
-            # A stable ID is authoritative. Use display-name matching only
-            # for pre-ID legacy recipient rows when no stable ID was supplied.
-            if name and not stable_id:
-                conditions.append(
-                    "(target_profile_id='' AND lower(target_profile_name)=lower(?))"
-                )
-                parameters.append(name)
+            directions = ["target"] + (["source"] if both_directions else [])
+            conditions: list[str] = []
+            parameters: list[Any] = []
+            for direction in directions:
+                conditions.append(f"{direction}_tab_id=?")
+                parameters.append(tab_id)
+                if stable_id:
+                    conditions.append(f"{direction}_profile_id=?")
+                    parameters.append(stable_id)
+                elif name:
+                    conditions.append(
+                        f"({direction}_profile_id='' AND lower({direction}_profile_name)=lower(?))"
+                    )
+                    parameters.append(name)
             where = "(" + " OR ".join(conditions) + ")"
-            # An in-flight submission has an ambiguous outcome. Preserve it
-            # as non-retryable; deleting it could lose a ping ChatGPT accepted.
-            db.execute(
-                "UPDATE cross_convo_messages SET status='uncertain' WHERE " +
-                where + " AND status='sending'",
-                parameters,
-            )
-            safe_to_delete = where + " AND status IN ('queued', 'reserved')"
-            matching_ids = db.execute(
-                "SELECT message_id FROM cross_convo_messages WHERE " + safe_to_delete,
-                parameters,
-            ).fetchall()
-            message_ids = [row["message_id"] for row in matching_ids]
+            # Bridge close is an explicit purge: remove rows in every state,
+            # including uncertain submissions. Tombstones remain so stale
+            # sender turns cannot recreate a deleted ping.
             cursor = db.execute(
-                "DELETE FROM cross_convo_messages WHERE " + safe_to_delete,
+                "DELETE FROM cross_convo_messages WHERE " + where,
                 parameters,
             )
             deleted_count = cursor.rowcount
@@ -246,7 +236,7 @@ def create_cross_convo_router(
             # or a lost POST response; deleting this record would let that old
             # turn recreate a ping that was already delivered or cancelled.
             # Tombstones are intentionally independent of browser tab IDs.
-        return {"tab_id": tab_id, "deleted_count": deleted_count}
+        return {"tab_id": tab_id, "deleted_count": deleted_count, "both_directions": int(both_directions)}
 
     @router.get("/v1/cross-convo/inbox", dependencies=[Depends(require_token)])
     def get_inbox(
