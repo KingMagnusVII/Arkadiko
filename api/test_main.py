@@ -11,7 +11,11 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from profile_system import clear_profile_task_rows, create_profile_router
+from profile_system import (
+    ProfileTaskQueueCleanupResponse,
+    clear_profile_task_rows,
+    create_profile_router,
+)
 
 from main import (
     BACKGROUND_TASKS,
@@ -144,6 +148,36 @@ class TabProfileTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 500)
         self.assertIn("ValueError", raised.exception.detail)
         self.assertIn("Bridge API log", raised.exception.detail)
+
+    def test_profile_queue_cleanup_response_accepts_uuid_profile_id(self):
+        profile_id = "533ada39-75a5-4896-a0e1-35650be40454"
+
+        @contextmanager
+        def empty_connection():
+            db = sqlite3.connect(":memory:")
+            db.execute(
+                "CREATE TABLE tasks (profile_id TEXT, tab_id INTEGER, status TEXT)"
+            )
+            try:
+                yield db
+            finally:
+                db.close()
+
+        router = create_profile_router(empty_connection, dict, lambda: None)
+        route = next(
+            route
+            for route in router.routes
+            if getattr(route, "path", None) == "/v1/profiles/{profile_id}/tasks/queue"
+        )
+
+        response = route.endpoint(profile_id, tab_id=476811993)
+
+        self.assertIs(route.response_model, ProfileTaskQueueCleanupResponse)
+        validated = ProfileTaskQueueCleanupResponse.model_validate(response)
+        self.assertEqual(validated.profile_id, profile_id)
+        self.assertEqual(validated.tab_id, 476811993)
+        self.assertEqual(validated.deleted_count, 0)
+        self.assertEqual(validated.running_count, 0)
 
     def test_profile_queue_cleanup_preserves_running_and_other_tabs(self):
         db = sqlite3.connect(":memory:")
