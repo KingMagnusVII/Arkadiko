@@ -24,7 +24,6 @@ The browser extension popup is the control panel for the local execution bridge.
 
 - **OpenClaw**: existing Windows agent and execution environment.
 - **FastAPI**: authenticated loopback API and SQLite task ledger.
-- **n8n**: local workflow orchestration UI (Docker Compose deployment).
 - **Browser extension**: task handoff from a ChatGPT tab, plus automatic summarized-chat restart when ChatGPT reports that the context window is full.
 
 ## Repository layout
@@ -53,42 +52,19 @@ The browser extension popup is the control panel for the local execution bridge.
 ├── images/
 │   ├── Extension_Pop-up.png
 │   └── logo.png
-├── compose.yaml
-├── .env.example
 └── README.md
 ```
 
 ## Prerequisites
 
 - Windows 10/11
-- Docker Desktop with the WSL 2 backend
 - Python 3.10+
 - OpenClaw CLI installed and working for the Windows user running the API
 - Chrome or a Chromium-based browser
 
 ## Local setup
 
-### 1. Configure n8n
-
-Copy `.env.example` to `.env`. Generate a unique encryption key and keep it private. In PowerShell:
-
-```powershell
-Copy-Item .env.example .env
-$bytes = New-Object byte[] 32
-[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-$key = [Convert]::ToBase64String($bytes)
-(Get-Content .env -Raw).Replace('replace-with-a-random-32-byte-or-longer-secret', $key) | Set-Content .env
-```
-
-Start n8n:
-
-```powershell
-docker compose up -d
-```
-
-Open [http://localhost:5678](http://localhost:5678) and complete the initial owner setup. n8n data is stored in the named Docker volume `openclaw-chatgpt-bridge-n8n-data`.
-
-### 2. Configure the local API
+### 1. Configure the local API
 
 Copy `api/.env.example` to `api/.env`. Before starting the API, generate and configure the three connection values below. **Do not use the same token for the bridge and the OpenClaw Gateway.**
 
@@ -143,7 +119,7 @@ The API intentionally binds to loopback. Do not change it to `0.0.0.0` or expose
 
 Keep the API terminal running while using the browser extension. The API does not start the OpenClaw Gateway itself.
 
-### 3. Load the extension
+### 2. Load the extension
 
 1. Open `chrome://extensions` (or your Chromium browser's equivalent).
 2. Enable Developer mode.
@@ -239,26 +215,22 @@ A task result includes `status`, `stdout`, `stderr`, `exit_code`, timestamps, an
 ## Current milestones
 
 - [x] Initial private repository and project scaffold
-- [x] Local n8n Compose deployment definition
 - [x] Authenticated FastAPI task API with SQLite task tracking
 - [x] Manual extension popup for task submission
 - [x] Invoke the Gateway-backed `openclaw agent --message ... --json` command and parse its final reply
 - [x] Forward only the submitted task text to OpenClaw without adding repository-generated instructions
 - [x] Add result polling and a copy/return-to-ChatGPT action in the extension
-- [ ] Add an importable n8n workflow and wire n8n into the task lifecycle
 - [x] Add unit and regression tests for task parsing, profile metadata, ping lifecycle, and recipient context lookup
 - [ ] Run the test suite on the user's Windows installation and add a one-command local launcher
 - [ ] Add explicit per-task file-diff reporting
 
 ## Security notes
 
-- Keep `.env`, `api/.env`, tokens, encryption keys, SQLite databases, and execution logs out of Git.
 - Keep the API on `127.0.0.1`.
 - **Terminal execution is trusted local code execution, not a sandbox.** Commands run with the Windows account permissions of the API process. The command denylist is only a best-effort guardrail and can be bypassed by shell syntax or indirect invocation; it must not be treated as a security boundary. Keep the Bridge token private, do not expose the API to other machines, and only open the Bridge when you trust the commands being handed off.
 - The API passes the submitted task text unchanged to the configured OpenClaw agent through the Gateway-backed CLI and captures its structured JSON result. It does not append workspace, Python, file-editing, or other task instructions. OpenClaw's own tool permissions remain authoritative.
 - The configured workspace path is included in the agent instruction, but this is not an OS-level filesystem sandbox. Keep OpenClaw's actual filesystem permissions narrow.
 - Do not send secrets or credentials in task text.
-- Do not expose n8n or the bridge API to the public internet as part of this local-only setup.
 
 ## Detailed code reference
 
@@ -266,6 +238,4 @@ See [BRIDGE_REFERENCE.md](BRIDGE_REFERENCE.md) for the complete feature inventor
 
 ## Documentation
 
-- [n8n self-hosting](https://docs.n8n.io/deploy/)
-- [n8n Docker Compose](https://docs.n8n.io/hosting/installation/server-setups/docker-compose/)
 - [OpenClaw agent CLI](https://docs.openclaw.ai/cli/agent)
