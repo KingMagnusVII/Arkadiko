@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, os, re, shlex, shutil, sqlite3, subprocess, tempfile, threading, time
 from datetime import datetime
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from process_utils import terminate_process_tree
 
