@@ -273,7 +273,7 @@
     if (!stateResult?.ok) throw new Error(stateResult?.error || "Could not save this tab's bridge state.");
     const closeStatus = stateResult.queueClearError
       ? "Bridge closed, but tab cleanup needs attention: " + stateResult.queueClearError
-      : "Bridge closed. Pending pings are preserved.";
+      : "Bridge closed. All queued pings, tasks, and saved outputs were cleared.";
     await reportStatus(
       enabled ? "Bridge open. Waiting for tagged assistant tasks." : closeStatus,
       enabled ? "working" : (stateResult.queueClearError ? "error" : "neutral")
