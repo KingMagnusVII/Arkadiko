@@ -661,23 +661,23 @@
     if (generationActive() || !findSendButton(composer, false)) {
       throw new Error("Recipient ChatGPT became busy before the ping was inserted; ping remains queued.");
     }
-    setComposerText(composer, messageText);
-    const send = await waitFor(() => {
-      const button = findSendButton(composer);
-      return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
-    }, 5000, "Send did not become available after ping insertion; the inserted text will be removed and the ping will remain queued.");
-    if (generationActive()) {
-      const current = findComposer();
-      if (current && composerText(current).trim() === String(messageText).trim()) {
-        setComposerText(current, "");
-      }
-      throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
-    }
-
     let reserved = false;
     let submissionStarted = false;
     let submissionWindowOpen = false;
+    let send = null;
     try {
+      // Keep insertion and Send-readiness polling inside the cleanup scope.
+      // If ChatGPT becomes busy after the preflight, remove only our exact text
+      // and leave the API queue row untouched for the next inbox poll.
+      setComposerText(composer, messageText);
+      send = await waitFor(() => {
+        const button = findSendButton(composer);
+        return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
+      }, 5000, "Send did not become available after ping insertion; the inserted text will be removed and the ping will remain queued.");
+      if (generationActive()) {
+        throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
+      }
+
       const ack = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-ack-ping",
         messageId,
