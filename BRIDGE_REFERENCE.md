@@ -72,7 +72,7 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 19. Editable display names for the selected profile, including profiles belonging to other tabs.
 20. Unauthenticated liveness endpoint.
 21. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
-22. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, idempotency protection, and explicit uncertain-delivery review.
+22. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, and idempotency protection.
 23. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
 
 ## 4. Repository layout
@@ -174,11 +174,11 @@ Owns the SQLite-backed cross-chat ping lifecycle:
 - Queues pings with sender/recipient tab IDs, saved profile names, and stable profile IDs. Cleanup uses stable IDs for new records; display-name matching is limited to legacy rows.
 - Formats canonical `To:` and `From:` headers in inbox responses.
 - Atomically claims and starts deliveries; completed sends consume both queue and dedup records.
-- Converts stale reservations/sends to `uncertain` instead of blindly retrying them; recipient-side review can explicitly retry or discard them.
+- Keeps stale or interrupted submissions internally marked `uncertain` instead of blindly retrying them, preventing accidental duplicate delivery.
 - Deletes all queued messages and dedup records associated with a tab when its Bridge closes.
 
 ### `api/test_cross_convo.py`
-Regression tests for concurrent claims, stale reservation handling, queue cleanup, sender/recipient headers, idempotency, and uncertain-delivery resolution.
+Regression tests for concurrent claims, stale reservation handling, queue cleanup, sender/recipient headers, and idempotency.
 
 ### `api/profile_system.py`
 Owns the backend profile feature in one module:
