@@ -858,7 +858,10 @@
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
           await reportStatus("Cross-chat ping is still queued: " + error.message, "error");
-          break;
+          // Do not let one blocked or malformed inbox item cause permanent
+          // head-of-line blocking for later independent pings. Each delivery
+          // attempt is isolated; a failed item remains queued for a later poll.
+          continue;
         }
       }
     } catch (error) {
