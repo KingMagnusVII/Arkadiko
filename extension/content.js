@@ -466,6 +466,20 @@
     ) || null;
   }
 
+  // Confirm a ping only when a new user turn containing the exact submitted
+  // text appears. A cleared composer or a successful click is not delivery.
+  function findNewlySubmittedMessage(messageText, previousMessages) {
+    const expected = normalizeSubmittedText(messageText);
+    if (!expected || !previousMessages) return null;
+    const nodes = document.querySelectorAll(
+      '[data-message-author-role="user"],[data-conversation-role="user"]'
+    );
+    return Array.from(nodes).find(node =>
+      !previousMessages.has(node) &&
+      normalizeSubmittedText(node.innerText || node.textContent || "") === expected
+    ) || null;
+  }
+
   async function markTerminalReportDelivered(resultId) {
     if (!resultId) return;
     const [delivered, attempts] = await Promise.all([
@@ -565,6 +579,22 @@
         [resultId]: new Date().toISOString()
       }
     });
+
+    // Revalidate after the asynchronous storage write. If the user changed
+    // the draft or ChatGPT replaced the composer/button, remove the known-
+    // not-clicked attempt so a later safe retry remains possible.
+    const currentComposer = findComposer();
+    const currentSend = currentComposer ? findSendButton(currentComposer) : null;
+    if (currentComposer !== composer ||
+        normalizeSubmittedText(composerText(currentComposer)) !== normalizeSubmittedText(text) ||
+        currentSend !== send || !currentSend || currentSend.disabled ||
+        currentSend.getAttribute("aria-disabled") === "true") {
+      const latestAttempts = await chrome.storage.local.get("bridgeTerminalSendAttempts");
+      const remainingAttempts = { ...(latestAttempts.bridgeTerminalSendAttempts || {}) };
+      delete remainingAttempts[resultId];
+      await chrome.storage.local.set({ bridgeTerminalSendAttempts: remainingAttempts });
+      throw new Error("ChatGPT's composer changed before Send. The execution report was not sent.");
+    }
     send.click();
 
     // A cleared composer or an already-running generation is not proof. Confirm
@@ -634,19 +664,44 @@
       if (!begin?.ok) throw new Error(begin?.error || "Bridge closed before ping submission.");
       submissionWindowOpen = true;
 
+      // Snapshot existing user turns before entering the non-retryable sending
+      // state. This lets us distinguish a newly accepted message from old text.
+      const previousUserMessages = new WeakSet(Array.from(document.querySelectorAll(
+        '[data-message-author-role="user"],[data-conversation-role="user"]'
+      )));
       const started = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-start-ping", messageId, tabId
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
-      // After 'sending' is recorded, never release or retry: Send may have run.
+      // Once 'sending' is recorded, never release or retry an ambiguous outcome.
       reserved = false;
+
+      // The user may have edited the draft while the extension awaited the
+      // API. Never send changed text or a button that no longer belongs to
+      // the original composer.
+      const currentComposer = findComposer();
+      const currentSend = currentComposer ? findSendButton(currentComposer) : null;
+      if (currentComposer !== composer ||
+          normalizeSubmittedText(composerText(currentComposer)) !== normalizeSubmittedText(messageText) ||
+          currentSend !== send || !currentSend || currentSend.disabled ||
+          currentSend.getAttribute("aria-disabled") === "true") {
+        throw new Error("Recipient composer changed before Send. The ping was not sent; its outcome is held for safety.");
+      }
+
+      // A click alone is not proof of delivery. Keep the queue row until a
+      // new user turn with the exact message appears in this conversation.
       submissionStarted = true;
       send.click();
+      await waitFor(
+        () => findNewlySubmittedMessage(messageText, previousUserMessages),
+        15000,
+        "NOT CONFIRMED: Send was clicked, but the exact ping is not visible as a new user message. The ping remains non-retryable to prevent duplicates."
+      );
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
-      if (!completed?.ok) throw new Error(completed?.error || "ChatGPT accepted the ping, but its queue record could not be completed.");
-      return { ok: true };
+      if (!completed?.ok) throw new Error(completed?.error || "ChatGPT showed the ping, but its queue record could not be completed.");
+      return { ok: true, confirmed: true };
     } finally {
       if (reserved) {
         await chrome.runtime.sendMessage({
