@@ -1,4 +1,5 @@
 """Regression tests for terminal command validation and capture scripts."""
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ from fastapi import HTTPException
 
 from pydantic import ValidationError
 
-from terminal_exec import TerminalExecRequest, _build_terminal_script, _read_capture, validate_command
+from terminal_exec import TerminalExecRequest, _build_terminal_script, _read_capture, clear_terminal_output, validate_command
 
 
 class TerminalExecutionTests(unittest.TestCase):
@@ -59,6 +60,38 @@ class TerminalExecutionTests(unittest.TestCase):
             result = _read_capture(output)
             self.assertTrue(result.startswith("x" * (64 * 1024)))
             self.assertIn("Output truncated after 64 KiB", result)
+
+    def test_terminal_queue_cleanup_creates_fresh_ledger_and_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "bridge.sqlite3"
+            self.assertEqual(clear_terminal_output(database, 7), 0)
+            self.assertEqual(clear_terminal_output(database, 7), 0)
+            with sqlite3.connect(database) as db:
+                columns = {row[1] for row in db.execute("PRAGMA table_info(terminal_executions)")}
+            self.assertIn("tab_id", columns)
+
+    def test_terminal_queue_cleanup_migrates_legacy_ledger(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "bridge.sqlite3"
+            with sqlite3.connect(database) as db:
+                db.execute("CREATE TABLE terminal_executions (request_id TEXT PRIMARY KEY, command TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+                db.execute("INSERT INTO terminal_executions VALUES ('legacy', 'echo old', 'completed', 'old-result', 'created', 'updated')")
+            self.assertEqual(clear_terminal_output(database, 7), 0)
+            with sqlite3.connect(database) as db:
+                row = db.execute("SELECT request_id, result_json, tab_id FROM terminal_executions").fetchone()
+            self.assertEqual(row, ("legacy", "old-result", None))
+
+    def test_terminal_queue_cleanup_clears_only_matching_tab_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "bridge.sqlite3"
+            with sqlite3.connect(database) as db:
+                db.execute("CREATE TABLE terminal_executions (request_id TEXT PRIMARY KEY, command TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, tab_id INTEGER)")
+                db.execute("INSERT INTO terminal_executions VALUES ('tab-7', 'echo seven', 'completed', 'seven-result', 'c', 'u', 7)")
+                db.execute("INSERT INTO terminal_executions VALUES ('tab-8', 'echo eight', 'completed', 'eight-result', 'c', 'u', 8)")
+            self.assertEqual(clear_terminal_output(database, 7), 1)
+            with sqlite3.connect(database) as db:
+                rows = db.execute("SELECT request_id, status, result_json FROM terminal_executions ORDER BY request_id").fetchall()
+            self.assertEqual(rows, [("tab-7", "cleared", None), ("tab-8", "completed", "eight-result")])
 
     def test_denied_direct_command_is_rejected(self):
         with self.assertRaises(HTTPException) as raised:
