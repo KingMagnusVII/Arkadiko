@@ -1,6 +1,6 @@
 """Run tagged commands in a separate local Windows terminal."""
 from __future__ import annotations
-import os, re, shlex, shutil, subprocess, tempfile, threading, time
+import json, os, re, shlex, shutil, sqlite3, subprocess, tempfile, threading, time
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +9,7 @@ from process_utils import terminate_process_tree
 
 class TerminalExecRequest(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
+    request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 # Best-effort guardrail only; this denylist is not a security sandbox.
 # Commands still execute with the API user's Windows permissions.
@@ -99,6 +100,49 @@ def _cleanup_terminal_directory(process: subprocess.Popen, directory: Path) -> N
 
 
 def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
+    # Share the bridge's durable SQLite database so idempotency survives worker
+    # restarts and browser reloads.
+    database_path = Path(os.getenv(
+        "BRIDGE_DB_PATH", str(Path(__file__).resolve().parent / "bridge.sqlite3")
+    )).resolve()
+
+    def claim_execution(request_id: str, command: str) -> dict[str, object] | None:
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(database_path, timeout=30) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("""CREATE TABLE IF NOT EXISTS terminal_executions (
+                request_id TEXT PRIMARY KEY,
+                command TEXT NOT NULL,
+                status TEXT NOT NULL,
+                result_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT command, status, result_json FROM terminal_executions WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if row is not None:
+                if row["command"] != command:
+                    raise HTTPException(status_code=409, detail="Execution ID was already used for a different command.")
+                if row["result_json"]:
+                    return json.loads(row["result_json"])
+                raise HTTPException(status_code=409, detail="This execution ID is already running or has an unknown outcome; it will not be launched again.")
+            now = datetime.now().astimezone().isoformat()
+            db.execute(
+                "INSERT INTO terminal_executions(request_id, command, status, created_at, updated_at) VALUES (?, ?, 'running', ?, ?)",
+                (request_id, command, now, now),
+            )
+            return None
+
+    def store_execution(request_id: str, result: dict[str, object]) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with sqlite3.connect(database_path, timeout=30) as db:
+            db.execute(
+                "UPDATE terminal_executions SET status=?, result_json=?, updated_at=? WHERE request_id=?",
+                (str(result.get("status", "failed")), json.dumps(result), now, request_id),
+            )
     router = APIRouter(prefix="/v1/terminal", tags=["terminal"])
 
     @router.post("/execute", dependencies=[Depends(require_token)])
@@ -109,6 +153,12 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         cmd = shutil.which("cmd.exe") or shutil.which("cmd")
         if not cmd:
             raise HTTPException(status_code=500, detail="Windows Command Prompt could not be found.")
+
+        # Claim atomically before creating a process. Replays receive the saved
+        # result; concurrent or crash-interrupted requests are never relaunched.
+        cached = claim_execution(body.request_id, command)
+        if cached is not None:
+            return cached
 
         temp_path: Path | None = None
         process: subprocess.Popen | None = None
@@ -160,12 +210,14 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                         ).start()
                     else:
                         shutil.rmtree(temp_path, ignore_errors=True)
-                    return {
+                    result = {
                         "status": "timeout", "command": command,
                         "stdout": output, "stderr": error_output,
                         "exit_code": None,
                         "error": "Command exceeded the 300-second limit; its process tree was terminated where possible. Partial output is included where available.",
                     }
+                    store_execution(body.request_id, result)
+                    return result
                 time.sleep(0.05)
 
             output = _read_capture(stdout_path)
@@ -194,14 +246,22 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                         args=(process, temp_path),
                         daemon=True,
                     ).start()
-            raise HTTPException(status_code=500, detail=f"Could not open a new terminal: {exc}") from exc
+            result = {
+                "status": "failed", "command": command, "stdout": "",
+                "stderr": "", "exit_code": None,
+                "error": f"Could not open a new terminal: {exc}",
+            }
+            store_execution(body.request_id, result)
+            return result
 
-        return {
+        result = {
             "status": completed_status,
             "command": command,
             "stdout": output,
             "stderr": error_output,
             "exit_code": exit_code,
         }
+        store_execution(body.request_id, result)
+        return result
 
     return router
