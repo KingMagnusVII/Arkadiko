@@ -181,6 +181,7 @@ async function deliverPendingTerminalResults(tabId) {
 
 const tabOperationTails = new Map();
 const activePingSubmissions = new Map();
+const activeTerminalExecutions = new Map();
 // Serialize state changes per tab by chaining each operation after the prior
 // promise. A failed operation is swallowed only for queue progression; its own
 // caller still receives the original rejection from `current`.
@@ -193,13 +194,16 @@ function withTabOperation(tabId, operation) {
 // Closing a Bridge must wait for submissions that already passed their
 // final open-state check. Otherwise queue cleanup could run first and a ping
 // POST could recreate the row immediately after it was deleted.
-async function waitForActivePingSubmissions(tabId, timeoutMs = 5000) {
-  const active = activePingSubmissions.get(tabId);
-  if (!active?.size) return true;
+async function waitForActiveBridgeOperations(tabId, timeoutMs = 5000) {
+  const active = [
+    ...(activePingSubmissions.get(tabId)?.values() || []),
+    ...(activeTerminalExecutions.get(tabId)?.values() || [])
+  ];
+  if (!active.length) return true;
   // A closed or suspended tab may never send its end notification. Bound the
   // wait and persist cleanup intent instead of blocking Bridge shutdown forever.
   return Promise.race([
-    Promise.all(Array.from(active.values(), item => item.promise)).then(() => true),
+    Promise.all(active.map(item => item.promise)).then(() => true),
     new Promise(resolve => setTimeout(() => resolve(false), timeoutMs))
   ]);
 }
@@ -317,6 +321,11 @@ async function retryPendingQueueCleanups(tabId = null) {
       continue;
     }
 
+    // Do not remove the retry marker while a registered request can still
+    // create or finish work after this cleanup pass.
+    if (activePingSubmissions.get(pendingTabId)?.size ||
+        activeTerminalExecutions.get(pendingTabId)?.size) continue;
+
     await withTabOperation(pendingTabId, async () => {
       const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
       if (!latest.bridgePendingQueueCleanup?.[key]) return;
@@ -333,7 +342,7 @@ async function setBridgeState(tabId, enabled, tabClosing = false) {
     let clearedPingCount = 0;
     let queueClearError = null;
     if (!enabled) {
-      const submissionsFinished = await waitForActivePingSubmissions(tabId);
+      const submissionsFinished = await waitForActiveBridgeOperations(tabId);
       if (!submissionsFinished) {
         const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
         await chrome.storage.local.set({
@@ -610,14 +619,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "openclaw-bridge-terminal-exec") {
     (async () => {
       let apiRequestStarted = false;
+      let registered = false;
+      const tabId = sender.tab?.id;
+      const command = String(message.command || "").trim();
+      const requestId = String(message.requestId || "");
       try {
-        const tabId = sender.tab?.id;
-        const command = String(message.command || "").trim();
-        const requestId = String(message.requestId || "");
         if (!Number.isInteger(tabId)) throw new Error("Could not identify the ChatGPT tab requesting terminal execution.");
-        if (!(await isBridgeEnabledForTab(tabId))) throw new Error("Open the Bridge in this tab before using terminal execution.");
         if (!command) throw new Error("A terminal command is required.");
         if (!/^[a-f0-9]{32}$/.test(requestId)) throw new Error("A stable terminal execution ID is required.");
+
+        // Register under the same lock used by Bridge close. Close either
+        // blocks this execution from starting or sees it and defers cleanup.
+        await withTabOperation(tabId, async () => {
+          if (!(await isBridgeEnabledForTab(tabId))) {
+            throw new Error("Open the Bridge in this tab before using terminal execution.");
+          }
+          let active = activeTerminalExecutions.get(tabId);
+          if (!active) {
+            active = new Map();
+            activeTerminalExecutions.set(tabId, active);
+          }
+          if (active.has(requestId)) throw new Error("This terminal execution is already active.");
+          let resolve;
+          const promise = new Promise(done => { resolve = done; });
+          active.set(requestId, { promise, resolve });
+          registered = true;
+        });
+
         await beginTerminalProgress(tabId, command);
         await updateTerminalProgress(tabId, "executing", "Executing command in the local terminal…");
         apiRequestStarted = true;
@@ -651,7 +679,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           result.stderr || "(empty)",
           result.error ? "\nError: " + result.error : ""
         ].join("\n");
-        // Save the report before delivery so a closed/missing tab cannot lose it.
+        // Persist reports only after execution returns and while Bridge remains open.
         await withStorageMutation("bridgeTerminalReports", reports => ({
           ...(reports || {}),
           [String(tabId)]: { command, report, resultId, createdAt: new Date().toISOString() }
@@ -670,12 +698,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       } catch (error) {
         const detail = error?.message || "Terminal execution failed.";
-        if (Number.isInteger(sender.tab?.id)) {
-          await updateTerminalProgress(sender.tab.id, "error", "Terminal execution failed: " + detail, "error").catch(() => {});
+        if (Number.isInteger(tabId)) {
+          await updateTerminalProgress(tabId, "error", "Terminal execution failed: " + detail, "error").catch(() => {});
         }
         // Only errors before the API request begins are definitely safe to retry.
         // Once fetch starts, a lost response may mean the command actually ran.
         sendResponse({ ok: false, error: detail, safeToRetry: !apiRequestStarted });
+      } finally {
+        if (registered) {
+          const active = activeTerminalExecutions.get(tabId);
+          const entry = active?.get(requestId);
+          if (entry) {
+            active.delete(requestId);
+            entry.resolve();
+          }
+          if (active && !active.size) activeTerminalExecutions.delete(tabId);
+          // A close may have timed out while this request was executing.
+          if (!(await isBridgeEnabledForTab(tabId))) {
+            retryPendingQueueCleanups(tabId).catch(error =>
+              console.warn("Deferred terminal queue cleanup failed", tabId, error)
+            );
+          }
+        }
       }
     })();
     return true;
@@ -885,7 +929,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
     // setBridgeState already clears the queue or persists a retry marker.
     // Retry here only when no in-flight submission can still recreate the row.
-    if (!activePingSubmissions.get(tabId)?.size) {
+    if (!activePingSubmissions.get(tabId)?.size && !activeTerminalExecutions.get(tabId)?.size) {
       await retryPendingQueueCleanups(tabId).catch(error =>
         console.warn("Could not retry closed-tab ping cleanup", tabId, error)
       );
