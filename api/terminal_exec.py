@@ -10,6 +10,7 @@ from process_utils import terminate_process_tree
 class TerminalExecRequest(BaseModel):
     command: str = Field(min_length=1, max_length=1000)
     request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    tab_id: int = Field(ge=0)
 
 # Best-effort guardrail only; this denylist is not a security sandbox.
 # Commands still execute with the API user's Windows permissions.
@@ -106,7 +107,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         "BRIDGE_DB_PATH", str(Path(__file__).resolve().parent / "bridge.sqlite3")
     )).resolve()
 
-    def claim_execution(request_id: str, command: str) -> dict[str, object] | None:
+    def claim_execution(request_id: str, command: str, tab_id: int) -> dict[str, object] | None:
         database_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(database_path, timeout=30) as db:
             db.row_factory = sqlite3.Row
@@ -116,8 +117,12 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 status TEXT NOT NULL,
                 result_json TEXT,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                tab_id INTEGER
             )""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(terminal_executions)")}
+            if "tab_id" not in columns:
+                db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT command, status, result_json FROM terminal_executions WHERE request_id=?",
@@ -131,8 +136,8 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
                 raise HTTPException(status_code=409, detail="This execution ID is already running or has an unknown outcome; it will not be launched again.")
             now = datetime.now().astimezone().isoformat()
             db.execute(
-                "INSERT INTO terminal_executions(request_id, command, status, created_at, updated_at) VALUES (?, ?, 'running', ?, ?)",
-                (request_id, command, now, now),
+                "INSERT INTO terminal_executions(request_id, command, status, created_at, updated_at, tab_id) VALUES (?, ?, 'running', ?, ?, ?)",
+                (request_id, command, now, now, tab_id),
             )
             return None
 
@@ -156,7 +161,7 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
 
         # Claim atomically before creating a process. Replays receive the saved
         # result; concurrent or crash-interrupted requests are never relaunched.
-        cached = claim_execution(body.request_id, command)
+        cached = claim_execution(body.request_id, command, body.tab_id)
         if cached is not None:
             return cached
 
@@ -263,5 +268,20 @@ def create_terminal_exec_router(require_token, workspace: Path) -> APIRouter:
         }
         store_execution(body.request_id, result)
         return result
+
+    @router.delete("/queue", dependencies=[Depends(require_token)])
+    def clear_terminal_queue(tab_id: int = Query(ge=0)) -> dict[str, int]:
+        """Discard saved terminal output for a tab without removing replay guards."""
+        now = datetime.now().astimezone().isoformat()
+        with sqlite3.connect(database_path, timeout=30) as db:
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(terminal_executions)")}
+            if "tab_id" not in columns:
+                db.execute("ALTER TABLE terminal_executions ADD COLUMN tab_id INTEGER")
+            cursor = db.execute(
+                "UPDATE terminal_executions SET status='cleared', result_json=NULL, updated_at=? "
+                "WHERE tab_id=? AND result_json IS NOT NULL",
+                (now, tab_id),
+            )
+        return {"tab_id": tab_id, "cleared_count": cursor.rowcount}
 
     return router
