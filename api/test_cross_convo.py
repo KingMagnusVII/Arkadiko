@@ -164,35 +164,17 @@ class CrossConvoReservationTests(unittest.TestCase):
         )
         self.db.commit()
 
-        class CachedCursor:
-            def __init__(self, cursor, first_row):
-                self.cursor = cursor
-                self.first_row = first_row
-                self.has_cached_row = True
-
-            @property
-            def rowcount(self):
-                return self.cursor.rowcount
-
-            def fetchone(self):
-                if self.has_cached_row:
-                    self.has_cached_row = False
-                    return self.first_row
-                return self.cursor.fetchone()
-
         class RacingConnection:
             def __init__(self, connection):
                 self.connection = connection
                 self.raced = False
 
             def execute(self, sql, parameters=()):
-                cursor = self.connection.execute(sql, parameters)
-                if (not self.raced and "SELECT target_tab_id, status" in sql
-                        and "WHERE message_id=?" in sql):
+                # The completion DELETE is conditional on status='sending'.
+                # Simulate recovery and a retry immediately before that write.
+                if (not self.raced and
+                        sql.lstrip().startswith("DELETE FROM cross_convo_messages")):
                     self.raced = True
-                    # Interleave stale recovery and an explicit retry after
-                    # completion has read the old 'sending' row.
-                    row = cursor.fetchone()
                     self.connection.execute(
                         """UPDATE cross_convo_messages SET status='uncertain'
                            WHERE message_id='ping-1' AND status='sending'"""
@@ -201,11 +183,11 @@ class CrossConvoReservationTests(unittest.TestCase):
                         """UPDATE cross_convo_messages SET status='queued'
                            WHERE message_id='ping-1' AND status='uncertain'"""
                     )
-                    # Commit the simulated competing request independently;
-                    # the completion handler's later rollback must not undo it.
+                    # Commit the competing request independently so the
+                    # completion handler cannot roll it back.
                     self.connection.commit()
-                    return CachedCursor(cursor, row)
-                return cursor
+                return self.connection.execute(sql, parameters)
+
         @contextmanager
         def racing_db_connection():
             connection = sqlite3.connect(self.db_path, timeout=5)
