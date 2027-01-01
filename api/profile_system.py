@@ -98,4 +98,30 @@ def create_profile_router(
             ).fetchall()
         return [task_record(row) for row in rows]
 
+    @router.delete(
+        "/v1/profiles/{profile_id}/tasks/queue",
+        dependencies=[Depends(require_token)],
+    )
+    def clear_profile_task_queue(
+        profile_id: str,
+        tab_id: int = Query(ge=0),
+    ) -> dict[str, int]:
+        """Remove queued task inputs and finished outputs for one Bridge profile.
+
+        A running OpenClaw process is not force-killed. Its record remains so
+        an in-flight external operation is never mistaken for a cancelled one.
+        """
+        with db_connection() as db:
+            running = db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE profile_id=? AND tab_id=? AND status='running'",
+                (profile_id, tab_id),
+            ).fetchone()[0]
+            cursor = db.execute(
+                "DELETE FROM tasks WHERE profile_id=? AND tab_id=? "
+                "AND status IN ('queued', 'completed', 'failed')",
+                (profile_id, tab_id),
+            )
+        return {"profile_id": profile_id, "tab_id": tab_id,
+                "deleted_count": cursor.rowcount, "running_count": running}
+
     return router
