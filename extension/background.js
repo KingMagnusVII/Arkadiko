@@ -425,7 +425,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "openclaw-bridge-get-ping-inbox" ||
-      message?.type === "openclaw-bridge-get-uncertain-pings" ||
       message?.type === "openclaw-bridge-get-recipient-context" ||
       message?.type === "openclaw-bridge-ack-ping" ||
       message?.type === "openclaw-bridge-start-ping" ||
@@ -472,8 +471,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
           return;
         }
-        if (message.type === "openclaw-bridge-get-ping-inbox" || message.type === "openclaw-bridge-get-uncertain-pings") {
-          const route = message.type === "openclaw-bridge-get-ping-inbox" ? "inbox" : "uncertain";
+        if (message.type === "openclaw-bridge-get-ping-inbox") {
+          const route = "inbox";
           const messages = await apiRequest(
             "/v1/cross-convo/" + route + "?tab_id=" + encodeURIComponent(String(tabId))
           );
