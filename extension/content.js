@@ -1320,7 +1320,10 @@
           try {
             result = await chrome.runtime.sendMessage({
               type: "openclaw-bridge-terminal-exec",
-              command
+              command,
+              // Stable across DOM replacement and page reload: the API uses
+              // this key to return the original result instead of relaunching.
+              requestId: await getPingRequestId(node, key, turnText)
             });
           } catch (error) {
             // The worker may have executed the command before its response channel
