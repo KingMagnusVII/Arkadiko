@@ -53,6 +53,23 @@ def ensure_profile_schema(db: sqlite3.Connection) -> None:
             db.execute(statement)
 
 
+def clear_profile_task_rows(
+    db: sqlite3.Connection, profile_id: str, tab_id: int
+) -> tuple[int, int]:
+    """Atomically purge non-running task rows while preserving active work."""
+    db.execute("BEGIN IMMEDIATE")
+    running = db.execute(
+        "SELECT COUNT(*) FROM tasks WHERE profile_id=? AND tab_id=? AND status='running'",
+        (profile_id, tab_id),
+    ).fetchone()[0]
+    cursor = db.execute(
+        "DELETE FROM tasks WHERE profile_id=? AND tab_id=? "
+        "AND status IN ('queued', 'completed', 'failed')",
+        (profile_id, tab_id),
+    )
+    return cursor.rowcount, running
+
+
 def create_profile_router(
     db_connection: Callable[[], ContextManager[sqlite3.Connection]],
     task_record: Callable[[sqlite3.Row], dict[str, Any]],
@@ -112,16 +129,8 @@ def create_profile_router(
         an in-flight external operation is never mistaken for a cancelled one.
         """
         with db_connection() as db:
-            running = db.execute(
-                "SELECT COUNT(*) FROM tasks WHERE profile_id=? AND tab_id=? AND status='running'",
-                (profile_id, tab_id),
-            ).fetchone()[0]
-            cursor = db.execute(
-                "DELETE FROM tasks WHERE profile_id=? AND tab_id=? "
-                "AND status IN ('queued', 'completed', 'failed')",
-                (profile_id, tab_id),
-            )
+            deleted, running = clear_profile_task_rows(db, profile_id, tab_id)
         return {"profile_id": profile_id, "tab_id": tab_id,
-                "deleted_count": cursor.rowcount, "running_count": running}
+                "deleted_count": deleted, "running_count": running}
 
     return router
