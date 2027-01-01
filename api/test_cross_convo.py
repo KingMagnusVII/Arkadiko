@@ -303,17 +303,19 @@ class CrossConvoReservationTests(unittest.TestCase):
     def test_bridge_close_purges_inbound_and_outbound_pings_in_all_states(self):
         self.db.execute(
             """INSERT INTO cross_convo_messages(
-                message_id, source_tab_id, target_tab_id, source_profile_id,
-                target_profile_id, message, status, created_at
-            ) VALUES ('outbound-ping', 2, 3, 'closing-profile',
+                message_id, source_tab_id, target_tab_id, source_profile_name,
+                target_profile_name, source_profile_id, target_profile_id,
+                message, status, created_at
+            ) VALUES ('outbound-ping', 2, 3, 'Main', 'Other', 'closing-profile',
                       'other-profile', 'outbound', 'sending', ?)""",
             (utc_now(),),
         )
         self.db.execute(
             """INSERT INTO cross_convo_dedup(
-                message_id, source_tab_id, target_tab_id, source_profile_id,
-                target_profile_id, message, created_at
-            ) VALUES ('outbound-ping', 2, 3, 'closing-profile',
+                message_id, source_tab_id, target_tab_id, source_profile_name,
+                target_profile_name, source_profile_id, target_profile_id,
+                message, created_at
+            ) VALUES ('outbound-ping', 2, 3, 'Main', 'Other', 'closing-profile',
                       'other-profile', 'outbound', ?)""",
             (utc_now(),),
         )
