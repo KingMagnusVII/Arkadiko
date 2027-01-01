@@ -647,35 +647,29 @@
       "Could not find the recipient ChatGPT message editor."
     );
     await ensureBridgeOpen();
-    // Wait until ChatGPT has finished generating before touching the composer.
-    // The empty composer normally disables Send, so preflight checks that the
-    // Send control is visible and generation/Stop controls are gone. After text
-    // insertion, the existing enabled-state check verifies it can actually send.
-    await waitFor(() => {
-      if (generationActive()) return null;
-      return findSendButton(composer, false);
-    }, 60000, "Recipient ChatGPT is still generating or its Send control is unavailable; ping remains queued.");
-    if (composerText(composer).trim()) {
-      throw new Error("Recipient composer contains a draft; ping remains queued.");
+    // A previous poll may already have inserted this exact queued ping before
+    // ChatGPT disabled Send. Resume that draft instead of inserting it again.
+    // Any other composer content belongs to the user and must remain untouched.
+    const existingText = composerText(composer).trim();
+    const alreadyInserted = existingText === String(messageText).trim();
+    if (existingText && !alreadyInserted) {
+      throw new Error("Recipient composer contains a different draft; ping remains queued.");
     }
-    // Recheck immediately before insertion: generation may have started while
-    // the composer was being inspected or while the wait completed.
-    if (generationActive() || !findSendButton(composer, false)) {
-      throw new Error("Recipient ChatGPT became busy before the ping was inserted; ping remains queued.");
-    }
+
     let reserved = false;
     let submissionStarted = false;
     let submissionWindowOpen = false;
     let send = null;
     try {
-      // Keep insertion and Send-readiness polling inside the cleanup scope.
-      // If ChatGPT becomes busy after the preflight, remove only our exact text
-      // and leave the API queue row untouched for the next inbox poll.
-      setComposerText(composer, messageText);
+      // Keep the exact ping in the composer while Send is unavailable. The next
+      // inbox poll recognizes it and resumes this same queue item without
+      // inserting a duplicate copy.
+      if (!alreadyInserted) setComposerText(composer, messageText);
       send = await waitFor(() => {
+        if (generationActive()) return null;
         const button = findSendButton(composer);
         return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
-      }, 5000, "Send did not become available after ping insertion; the inserted text will be removed and the ping will remain queued.");
+      }, 60000, "Ping is safely retained in the recipient composer. Waiting for ChatGPT's Send button to become available; the queue item remains pending.");
       if (generationActive()) {
         throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
       }
@@ -758,11 +752,9 @@
           type: "openclaw-bridge-end-ping-submit", messageId
         }).catch(() => {});
       }
-      const current = findComposer();
-      if (!submissionStarted && current &&
-          composerText(current).trim() === String(messageText).trim()) {
-        setComposerText(current, "");
-      }
+      // Do not clear an unsent ping from the composer. It is the durable
+      // visible recovery point for the still-queued inbox item; the next poll
+      // will match it and resume sending when ChatGPT re-enables Send.
     }
   }
 
@@ -822,11 +814,10 @@
     pingInboxPollInProgress = true;
     try {
       const composer = findComposer();
-      // Do not even begin recipient context lookup or message insertion while
-      // ChatGPT is generating or its Send control is absent. The inbox row stays
-      // queued and the next poll retries when the recipient is ready.
-      if (!composer || composerText(composer).trim() || generationActive() ||
-          !findSendButton(composer, false)) return;
+      // A non-empty composer may be the exact ping retained by an earlier
+      // attempt. Fetch the inbox so that item can be matched and resumed; the
+      // delivery function refuses to overwrite any unrelated user draft.
+      if (!composer) return;
       // The service worker owns API connection settings and authentication.
       // Keep the no-token idle behavior without reading an unused endpoint here.
       const { token = "" } = await chrome.storage.local.get("token");
@@ -843,9 +834,9 @@
       }
       const inbox = inboxResult.messages || [];
       for (const item of inbox) {
-        if (!stateReady || !enabled || generationActive()) break;
+        if (!stateReady || !enabled) break;
         const currentComposer = findComposer();
-        if (!currentComposer || composerText(currentComposer).trim()) break;
+        if (!currentComposer) break;
         try {
           if (!stateReady || !enabled) break;
           const bridgeState = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" });
