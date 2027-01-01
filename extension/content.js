@@ -549,6 +549,7 @@
       findComposer, 8000,
       "Could not find ChatGPT's message editor. Keep the original ChatGPT tab open and try again."
     );
+    if (!enabled) throw new Error("The Bridge closed before the execution report could be inserted.");
 
     // Never overwrite a draft the user has already started typing.
     if (composerText(composer).trim()) {
@@ -557,6 +558,12 @@
 
     await reportStatus("Execution report ready. Preparing ChatGPT message…", "working");
     setComposerText(composer, text);
+    if (!enabled) {
+      if (normalizeSubmittedText(composerText(composer)) === normalizeSubmittedText(text)) {
+        setComposerText(composer, "");
+      }
+      throw new Error("The Bridge closed before the execution report could be sent.");
+    }
     await reportStatus("Execution report inserted. Sending output to ChatGPT…", "working");
     const send = await waitFor(() => {
       const button = findSendButton(composer);
@@ -590,10 +597,16 @@
     // not-clicked attempt so a later safe retry remains possible.
     const currentComposer = findComposer();
     const currentSend = currentComposer ? findSendButton(currentComposer) : null;
-    if (currentComposer !== composer ||
+    if (!enabled || currentComposer !== composer ||
         normalizeSubmittedText(composerText(currentComposer)) !== normalizeSubmittedText(text) ||
         currentSend !== send || !currentSend || currentSend.disabled ||
         currentSend.getAttribute("aria-disabled") === "true") {
+      // If close won before Send, remove only the report text we inserted.
+      // Never clear a composer that the user has since edited.
+      if (!enabled && currentComposer === composer &&
+          normalizeSubmittedText(composerText(currentComposer)) === normalizeSubmittedText(text)) {
+        setComposerText(currentComposer, "");
+      }
       const latestAttempts = await chrome.storage.local.get("bridgeTerminalSendAttempts");
       const remainingAttempts = { ...(latestAttempts.bridgeTerminalSendAttempts || {}) };
       delete remainingAttempts[resultId];
