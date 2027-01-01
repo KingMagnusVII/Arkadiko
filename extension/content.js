@@ -641,7 +641,9 @@
       }
     };
     await ensureBridgeOpen();
-    if (generationActive()) throw new Error("Recipient ChatGPT is still generating; ping remains queued.");
+    // The Send control is the authoritative readiness signal. A page-level
+    // generation indicator can remain visible after generation has finished,
+    // which would otherwise prevent a retained composer draft from resuming.
     const composer = await waitFor(
       findComposer, 8000,
       "Could not find the recipient ChatGPT message editor."
@@ -666,13 +668,9 @@
       // inserting a duplicate copy.
       if (!alreadyInserted) setComposerText(composer, messageText);
       send = await waitFor(() => {
-        if (generationActive()) return null;
         const button = findSendButton(composer);
         return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
-      }, 60000, "Ping is safely retained in the recipient composer. Waiting for ChatGPT's Send button to become available; the queue item remains pending.");
-      if (generationActive()) {
-        throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
-      }
+      }, 300000, "Ping is safely retained in the recipient composer. Waiting for ChatGPT's Send button to become available; the queue item remains pending.");
 
       const ack = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-ack-ping",
@@ -810,7 +808,7 @@
   async function pollPingInbox() {
     // Receiving queued messages is independent of outgoing-history hydration.
     // A failed or delayed history scan must not strand messages already in the API inbox.
-    if (!stateReady || !enabled || pingInboxPollInProgress || generationActive()) return;
+    if (!stateReady || !enabled || pingInboxPollInProgress) return;
     pingInboxPollInProgress = true;
     try {
       const composer = findComposer();
