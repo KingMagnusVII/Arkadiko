@@ -331,22 +331,7 @@ async function setBridgeState(tabId, enabled, tabClosing = false) {
     await chrome.storage.local.set({ bridgeTabStates: { ...(saved.bridgeTabStates || {}), [String(tabId)]: enabled } });
     let clearedPingCount = 0;
     let queueClearError = null;
-    if (!enabled && tabClosing) {
-      const submissionsFinished = await waitForActivePingSubmissions(tabId);
-      if (!submissionsFinished) {
-        const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
-        await chrome.storage.local.set({
-          bridgePendingQueueCleanup: {
-            ...(pending.bridgePendingQueueCleanup || {}),
-            [String(tabId)]: true
-          }
-        });
-        queueClearError = "A ping submission did not finish before tab closure. Orphaned queue cleanup is saved for retry.";
-      } else {
-        try { clearedPingCount = await clearTabPingQueue(tabId); }
-        catch (error) { queueClearError = error.message; }
-      }
-    } else if (!enabled) {
+    if (!enabled) {
       const submissionsFinished = await waitForActivePingSubmissions(tabId);
       if (!submissionsFinished) {
         const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
@@ -420,6 +405,12 @@ async function runTask(taskId, task, tabId, profile) {
       throw new Error("Timed out while waiting for the OpenClaw task result.");
     }
 
+    // If Bridge closed while OpenClaw was running, discard the finished task
+    // and its output instead of recreating a queue item after the purge.
+    if (!(await isBridgeEnabledForTab(tabId))) {
+      await apiRequest("/v1/tasks/" + encodeURIComponent(taskId), { method: "DELETE" }).catch(() => {});
+      return;
+    }
     const report = formatReport(task, result);
     const { tabProfiles = {} } = await chrome.storage.local.get("tabProfiles");
     // A profile can be deleted while its task is running. Do not recreate its
@@ -628,6 +619,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           method: "POST",
           body: JSON.stringify({ command, request_id: requestId, tab_id: tabId })
         });
+        if (!(await isBridgeEnabledForTab(tabId))) {
+          await apiRequest("/v1/terminal/queue?tab_id=" + encodeURIComponent(tabId), { method: "DELETE" }).catch(() => {});
+          sendResponse({ ok: false, error: "Bridge closed; terminal output was discarded." });
+          return;
+        }
         await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
         if (!result || typeof result !== "object" ||
             typeof result.status !== "string" ||
