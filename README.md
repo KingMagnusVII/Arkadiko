@@ -12,7 +12,7 @@ A local-first bridge that lets a user arm automatic, explicitly marked task hand
 5. The extension retrieves the task result using its task ID.
 6. You review the result and bring it back to ChatGPT. ChatGPT decides the next step; nothing runs automatically without another handoff.
 
-The extension is an explicitly armed relay, **not a native ChatGPT tool**. While open, it watches new assistant turns for complete `$OpenClaw$ ... $/OpenClaw$` blocks, sends only the text inside those tags to the local API, and returns the execution report to the same ChatGPT conversation. Ordinary assistant messages and messages that existed before the bridge was opened are ignored. Independently of whether the Bridge is armed, the content script also detects ChatGPT's visible **Context window full** panel and clicks the **New chat** button inside that panel to start a summarized conversation.
+The extension is an explicitly armed relay, **not a native ChatGPT tool**. While open, it watches new assistant turns for complete `$OpenClaw$ ... $/OpenClaw$` blocks, sends only the text inside those tags to the local API, and returns the execution report to the same ChatGPT conversation. Ordinary assistant messages and messages that existed before the bridge was opened are ignored. While the Bridge is open, the content script also detects ChatGPT's visible **Context window full** panel and clicks the **New chat** button inside that panel to start a summarized conversation.
 
 ## Showcase
 
