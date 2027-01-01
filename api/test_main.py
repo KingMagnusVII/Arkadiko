@@ -118,6 +118,7 @@ class TabProfileTests(unittest.TestCase):
                 ("other-tab", "profile-a", 8, "queued"),
             ],
         )
+        db.commit()
 
         deleted, running = clear_profile_task_rows(db, "profile-a", 7)
 
