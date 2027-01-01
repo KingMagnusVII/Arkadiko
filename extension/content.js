@@ -354,9 +354,11 @@
       '[contenteditable="true"][role="textbox"]'
     ];
     const candidates = selectors.flatMap(selector => Array.from(document.querySelectorAll(selector)));
-    const visible = [...new Set(candidates)].filter(element =>
-      isVisible(element) && !element.disabled && element.getAttribute("aria-disabled") !== "true"
-    );
+    // Locate the editor even while ChatGPT temporarily disables it during
+    // generation. A retained ping draft must remain discoverable so inbox
+    // polling can resume it as soon as the Send control becomes available.
+    // Send-button enabled state is checked separately at the point of delivery.
+    const visible = [...new Set(candidates)].filter(isVisible);
     return visible.find(element => element.id === "prompt-textarea") ||
       visible.find(element => element.getAttribute("data-testid") === "prompt-textarea") ||
       visible.find(element => element.matches('[contenteditable="true"]')) ||
