@@ -802,21 +802,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             task, profile_id: profile.id, profile_name: profile.name, tab_id: tabId
           })
         });
+        // Persist the local queue entry before releasing the tab lock. Otherwise
+        // Bridge close could purge storage after the POST, then this continuation
+        // could recreate a stale queued-task card after cleanup had finished.
+        const { bridgeProfileQueuedTasks = {} } = await chrome.storage.local.get("bridgeProfileQueuedTasks");
+        await chrome.storage.local.set({
+          bridgeLastTaskId: created.task_id,
+          bridgeProfileQueuedTasks: {
+            ...bridgeProfileQueuedTasks,
+            [profile.id]: { task, taskId: created.task_id, queuedAt: new Date().toISOString() }
+          },
+          bridgeLastStatus: {
+            message: "Task queued in profile " + profile.name + " (tab " + tabId + ").",
+            kind: "queued", profileId: profile.id, tabId
+          }
+        });
         return { profile, created };
       });
       const { profile, created } = submission;
-      const { bridgeProfileQueuedTasks = {} } = await chrome.storage.local.get("bridgeProfileQueuedTasks");
-      await chrome.storage.local.set({
-        bridgeLastTaskId: created.task_id,
-        bridgeProfileQueuedTasks: {
-          ...bridgeProfileQueuedTasks,
-          [profile.id]: { task, taskId: created.task_id, queuedAt: new Date().toISOString() }
-        },
-        bridgeLastStatus: {
-          message: "Task queued in profile " + profile.name + " (tab " + tabId + ").",
-          kind: "queued", profileId: profile.id, tabId
-        }
-      });
       runTask(created.task_id, task, tabId, profile);
       sendResponse({
         ok: true, taskId: created.task_id, status: created.status || "queued",
