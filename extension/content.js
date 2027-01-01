@@ -367,7 +367,7 @@
     return "value" in composer ? String(composer.value || "") : String(composer.innerText || composer.textContent || "");
   }
 
-  function findSendButton(composer = findComposer()) {
+  function findSendButton(composer = findComposer(), requireEnabled = true) {
     if (!composer) return null;
 
     // ChatGPT has moved the Send button between nested composer wrappers.
@@ -392,8 +392,11 @@
       if (ancestor === form || ancestor === composerRoot) break;
     }
 
-    const isUsable = button => isVisible(button) &&
-      !button.disabled && button.getAttribute("aria-disabled") !== "true";
+    // Before typing, the Send control may be disabled simply because the
+    // composer is empty. Callers can still verify that the Send control exists;
+    // after typing, requireEnabled=true ensures it is actually clickable.
+    const isUsable = button => isVisible(button) && (!requireEnabled ||
+      (!button.disabled && button.getAttribute("aria-disabled") !== "true"));
     for (const scope of scopes) {
       const candidates = selectors.flatMap(selector => Array.from(scope.querySelectorAll(selector)));
       const match = [...new Set(candidates)].find(isUsable);
@@ -638,21 +641,31 @@
       }
     };
     await ensureBridgeOpen();
-    if (generationActive()) throw new Error("Recipient ChatGPT is still generating.");
+    if (generationActive()) throw new Error("Recipient ChatGPT is still generating; ping remains queued.");
     const composer = await waitFor(
       findComposer, 8000,
       "Could not find the recipient ChatGPT message editor."
     );
     await ensureBridgeOpen();
+    // Preflight the recipient UI before touching its composer. With an empty
+    // composer, ChatGPT may disable Send by design, so require the visible Send
+    // control to exist here and verify it becomes enabled after inserting text.
+    if (generationActive() || !findSendButton(composer, false)) {
+      throw new Error("Recipient ChatGPT is busy or its Send control is unavailable; ping remains queued.");
+    }
     if (composerText(composer).trim()) {
       throw new Error("Recipient composer contains a draft; ping remains queued.");
     }
-    if (generationActive()) throw new Error("Recipient ChatGPT became busy.");
+    // Recheck immediately before insertion: generation may have started
+    // while the composer was being inspected.
+    if (generationActive() || !findSendButton(composer, false)) {
+      throw new Error("Recipient ChatGPT became busy before the ping was inserted; ping remains queued.");
+    }
     setComposerText(composer, messageText);
     const send = await waitFor(() => {
       const button = findSendButton(composer);
       return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
-    }, 5000, "Ping was placed in the recipient composer but Send is unavailable.");
+    }, 5000, "Send did not become available after ping insertion; the inserted text will be removed and the ping will remain queued.");
     if (generationActive()) {
       const current = findComposer();
       if (current && composerText(current).trim() === String(messageText).trim()) {
@@ -807,7 +820,11 @@
     pingInboxPollInProgress = true;
     try {
       const composer = findComposer();
-      if (!composer || composerText(composer).trim()) return;
+      // Do not even begin recipient context lookup or message insertion while
+      // ChatGPT is generating or its Send control is absent. The inbox row stays
+      // queued and the next poll retries when the recipient is ready.
+      if (!composer || composerText(composer).trim() || generationActive() ||
+          !findSendButton(composer, false)) return;
       // The service worker owns API connection settings and authentication.
       // Keep the no-token idle behavior without reading an unused endpoint here.
       const { token = "" } = await chrome.storage.local.get("token");
