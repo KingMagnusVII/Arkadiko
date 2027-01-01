@@ -244,7 +244,7 @@ async function clearTabPingQueue(tabId) {
       "bridgePendingQueueCleanup", "bridgePendingTerminalResults",
       "bridgeTerminalReports", "bridgeTerminalProgress",
       "bridgeProfileResults", "bridgeProfileQueuedTasks",
-      "bridgeQueuedTask", "bridgeLastResult"
+      "bridgeQueuedTask", "bridgeLastResult", "bridgeTaskDispatches"
     ]);
     const pendingResults = { ...(saved.bridgePendingTerminalResults || {}) };
     for (const [id, entry] of Object.entries(pendingResults)) {
@@ -262,7 +262,11 @@ async function clearTabPingQueue(tabId) {
     }
     const latest = { ...(saved.bridgePendingQueueCleanup || {}) };
     delete latest[key];
+    const dispatches = Object.fromEntries(
+      Object.keys(saved.bridgeTaskDispatches || {}).map(requestId => [requestId, { state: "cleared" }])
+    );
     const updates = {
+      bridgeTaskDispatches: dispatches,
       bridgePendingQueueCleanup: latest,
       bridgePendingTerminalResults: pendingResults,
       bridgeTerminalReports: reports,
@@ -274,12 +278,9 @@ async function clearTabPingQueue(tabId) {
         kind: "neutral", tabId
       }
     };
-    if (!saved.bridgeQueuedTask ||
-        saved.bridgeQueuedTask.profileId === profileId ||
-        Number(saved.bridgeQueuedTask.tabId) === tabId) updates.bridgeQueuedTask = null;
-    if (!saved.bridgeLastResult ||
-        saved.bridgeLastResult.profileId === profileId ||
-        Number(saved.bridgeLastResult.tabId) === tabId) updates.bridgeLastResult = null;
+    updates.bridgeQueuedTask = null;
+    updates.bridgeLastResult = null;
+    updates.bridgeLastTaskId = null;
     await chrome.storage.local.set(updates);
     return {
       pings: Number(pings.deleted_count) || 0,
