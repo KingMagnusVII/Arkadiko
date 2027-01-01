@@ -5,12 +5,13 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from profile_system import clear_profile_task_rows
+from profile_system import clear_profile_task_rows, create_profile_router
 
 from main import (
     BACKGROUND_TASKS,
@@ -103,6 +104,26 @@ class TabProfileTests(unittest.TestCase):
             with self.subTest(field=field):
                 with self.assertRaises(ValidationError):
                     TaskRequest(task="Run tests", **{field: value})
+
+    def test_profile_queue_cleanup_returns_retryable_error_when_sqlite_is_locked(self):
+        @contextmanager
+        def locked_connection():
+            raise sqlite3.OperationalError("database is locked")
+            yield
+
+        router = create_profile_router(locked_connection, dict, lambda: None)
+        endpoint = next(
+            route.endpoint
+            for route in router.routes
+            if getattr(route, "path", None) == "/v1/profiles/{profile_id}/tasks/queue"
+        )
+
+        with self.assertRaises(HTTPException) as raised:
+            endpoint("profile-a", tab_id=476811993)
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertEqual(raised.exception.headers["Retry-After"], "2")
+        self.assertIn("database is busy", raised.exception.detail.lower())
 
     def test_profile_queue_cleanup_is_atomic_and_preserves_running_and_other_tabs(self):
         db = sqlite3.connect(":memory:")
