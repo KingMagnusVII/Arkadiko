@@ -71,7 +71,6 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 18. Popup copy and delete controls for the selected profile's latest report.
 19. Editable display names for the selected profile, including profiles belonging to other tabs.
 20. Unauthenticated liveness endpoint.
-21. Optional n8n Compose service scaffold; n8n is not part of the current task lifecycle.
 22. Cross-chat ping queue with recipient-scoped inbox polling, serialized Bridge-close cleanup, and idempotency protection.
 23. Recipient-specific context injection from root-level `context_injection/{profile_name}.txt` files through an authenticated API endpoint.
 
@@ -79,8 +78,6 @@ The configured working directory is not an OS-level sandbox. The bridge forwards
 
 ```text
 .gitignore
-.env.example
-compose.yaml
 README.md
 BRIDGE_REFERENCE.md
 context_injection/
@@ -108,9 +105,6 @@ images/logo.png
 
 ### `.gitignore`
 Excludes local environment files, tokens, keys, SQLite/database files, Python cache/bytecode, virtual environments, coverage output, node_modules and OS junk.
-
-### `compose.yaml`
-Defines the optional local n8n Docker service. It binds the UI to loopback port 5678, persists n8n state in a named volume and includes a health check. FastAPI does not call n8n.
 
 ### `api/requirements.txt`
 Lists FastAPI, Uvicorn, Pydantic and python-dotenv. These are API dependencies and do not pin the interpreter OpenClaw may use for user tasks.
@@ -234,7 +228,6 @@ The API considers a task successful when the CLI exit code is zero and the parse
 
 - Keep the API bound to `127.0.0.1`; do not expose it publicly without a separate security design.
 - Protected routes require the Bridge bearer token.
-- Keep real tokens, n8n encryption keys and local databases out of Git.
 - Extension storage is local to the browser's extension profile; users with access to that browser profile may be able to use the saved token.
 - Task text is untrusted input. Prompt boundaries and the configured workspace are not hardened OS isolation.
 - OpenClaw executes under the Windows account and permissions of the process hosting it.
@@ -251,7 +244,6 @@ The API considers a task successful when the CLI exit code is zero and the parse
 5. No independently measured workspace file-diff reporting.
 6. No OS-level workspace sandbox, task cancellation or rate limiting.
 7. No full browser/API integration tests or live Windows runtime verification.
-8. n8n remains an optional scaffold and is not connected to task execution.
 
 ## 9. Suggested verification
 
