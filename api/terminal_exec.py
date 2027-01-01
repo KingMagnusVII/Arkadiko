@@ -106,6 +106,7 @@ def clear_terminal_output(database_path: Path, tab_id: int) -> int:
     """Clear one tab's stored output while retaining durable replay guards."""
     now = datetime.now().astimezone().isoformat()
     with sqlite3.connect(database_path, timeout=30) as db:
+        db.row_factory = sqlite3.Row
         # Acquire the write lock before checking/migrating the schema. This
         # prevents concurrent Bridge-close requests racing the same migration.
         db.execute("BEGIN IMMEDIATE")
