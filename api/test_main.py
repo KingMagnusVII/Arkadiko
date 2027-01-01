@@ -125,7 +125,7 @@ class TabProfileTests(unittest.TestCase):
         self.assertEqual(raised.exception.headers["Retry-After"], "2")
         self.assertIn("database is busy", raised.exception.detail.lower())
 
-    def test_profile_queue_cleanup_is_atomic_and_preserves_running_and_other_tabs(self):
+    def test_profile_queue_cleanup_preserves_running_and_other_tabs(self):
         db = sqlite3.connect(":memory:")
         db.execute(
             "CREATE TABLE tasks (task_id TEXT PRIMARY KEY, profile_id TEXT, tab_id INTEGER, status TEXT)"
