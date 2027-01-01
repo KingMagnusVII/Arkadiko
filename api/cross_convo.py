@@ -195,7 +195,7 @@ def create_cross_convo_router(
         tab_id: int = Query(ge=0),
         profile_name: str | None = None,
         profile_id: str | None = None,
-        both_directions: bool = Query(default=False),
+        both_directions: bool = False,
     ) -> dict[str, int]:
         """Clear queued pings for a tab, optionally in both directions.
 
