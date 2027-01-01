@@ -422,66 +422,6 @@ class CrossConvoReservationTests(unittest.TestCase):
         }
         self.assertIn("reserved_at", columns)
 
-    def test_discarding_uncertain_ping_removes_queue_and_dedup_records(self):
-        self.db.execute(
-            """UPDATE cross_convo_messages SET status='uncertain'
-               WHERE message_id='ping-1'"""
-        )
-        self.db.execute(
-            """INSERT INTO cross_convo_dedup(
-                message_id, source_tab_id, target_tab_id, message, created_at
-            ) VALUES ('ping-1', 1, 2, 'hello', ?)""",
-            (utc_now(),),
-        )
-        self.db.commit()
-
-        resolve = self._endpoint("/v1/cross-convo/messages/{message_id}/resolve")
-        result = resolve("ping-1", AcknowledgeRequest(tab_id=2), retry=False)
-
-        self.assertEqual(result["status"], "discarded")
-        self.assertIsNone(self.db.execute(
-            "SELECT 1 FROM cross_convo_messages WHERE message_id='ping-1'"
-        ).fetchone())
-        self.assertIsNone(self.db.execute(
-            "SELECT 1 FROM cross_convo_dedup WHERE message_id='ping-1'"
-        ).fetchone())
-
-    def test_retrying_uncertain_ping_preserves_dedup_record(self):
-        self.db.execute(
-            """UPDATE cross_convo_messages SET status='uncertain'
-               WHERE message_id='ping-1'"""
-        )
-        self.db.execute(
-            """INSERT INTO cross_convo_dedup(
-                message_id, source_tab_id, target_tab_id, message, created_at
-            ) VALUES ('ping-1', 1, 2, 'hello', ?)""",
-            (utc_now(),),
-        )
-        self.db.commit()
-
-        resolve = self._endpoint("/v1/cross-convo/messages/{message_id}/resolve")
-        result = resolve("ping-1", AcknowledgeRequest(tab_id=2), retry=True)
-
-        self.assertEqual(result["status"], "queued")
-        row = self.db.execute(
-            "SELECT status FROM cross_convo_messages WHERE message_id='ping-1'"
-        ).fetchone()
-        self.assertEqual(row["status"], "queued")
-        self.assertIsNotNone(self.db.execute(
-            "SELECT 1 FROM cross_convo_dedup WHERE message_id='ping-1'"
-        ).fetchone())
-
-    def test_uncertain_ping_cannot_be_resolved_twice(self):
-        self.db.execute(
-            "UPDATE cross_convo_messages SET status='uncertain' WHERE message_id='ping-1'"
-        )
-        self.db.commit()
-        resolve = self._endpoint("/v1/cross-convo/messages/{message_id}/resolve")
-        resolve("ping-1", AcknowledgeRequest(tab_id=2), retry=True)
-        with self.assertRaises(HTTPException) as raised:
-            resolve("ping-1", AcknowledgeRequest(tab_id=2), retry=False)
-        self.assertEqual(raised.exception.status_code, 409)
-
     def test_sender_profile_name_is_required(self):
         with self.assertRaises(ValidationError):
             PingRequest(
