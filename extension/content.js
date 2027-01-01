@@ -801,7 +801,9 @@
   // an unfinished draft leave messages queued for a later poll.
   let pingInboxPollInProgress = false;
   async function pollPingInbox() {
-    if (!stateReady || !enabled || !historyHydrationReady || pingInboxPollInProgress || generationActive()) return;
+    // Receiving queued messages is independent of outgoing-history hydration.
+    // A failed or delayed history scan must not strand messages already in the API inbox.
+    if (!stateReady || !enabled || pingInboxPollInProgress || generationActive()) return;
     pingInboxPollInProgress = true;
     try {
       const composer = findComposer();
