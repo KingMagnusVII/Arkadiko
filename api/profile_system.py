@@ -60,8 +60,13 @@ def ensure_profile_schema(db: sqlite3.Connection) -> None:
 def clear_profile_task_rows(
     db: sqlite3.Connection, profile_id: str, tab_id: int
 ) -> tuple[int, int]:
-    """Atomically purge non-running task rows while preserving active work."""
-    db.execute("BEGIN IMMEDIATE")
+    """Purge non-running task rows while preserving active work.
+
+    Let the shared database context manage the write transaction. Starting an
+    immediate transaction here needlessly takes SQLite’s reserved write lock
+    before the cleanup has performed any writes, which can make Bridge shutdown
+    fail under otherwise harmless concurrent database activity.
+    """
     running = db.execute(
         "SELECT COUNT(*) FROM tasks WHERE profile_id=? AND tab_id=? AND status='running'",
         (profile_id, tab_id),
