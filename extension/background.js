@@ -228,18 +228,64 @@ async function clearTabPingQueue(tabId) {
       bridgePendingQueueCleanup: { ...bridgePendingQueueCleanup, [key]: true }
     });
 
-    const params = new URLSearchParams({ tab_id: key });
+    const params = new URLSearchParams({ tab_id: key, both_directions: "true" });
     if (profileName) params.set("profile_name", profileName);
     if (profileId) params.set("profile_id", profileId);
-    const result = await apiRequest("/v1/cross-convo/queue?" + params.toString(), {
-      method: "DELETE"
-    });
+    const [pings, tasks, terminal] = await Promise.all([
+      apiRequest("/v1/cross-convo/queue?" + params.toString(), { method: "DELETE" }),
+      apiRequest("/v1/profiles/" + encodeURIComponent(profileId || "default") +
+        "/tasks/queue?tab_id=" + encodeURIComponent(key), { method: "DELETE" }),
+      apiRequest("/v1/terminal/queue?tab_id=" + encodeURIComponent(key), { method: "DELETE" })
+    ]);
 
-    const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
-    const next = { ...(latest.bridgePendingQueueCleanup || {}) };
-    delete next[key];
-    await chrome.storage.local.set({ bridgePendingQueueCleanup: next });
-    return Number(result.deleted_count) || 0;
+    // Remove every extension-side queue/output for this tab/profile. Keep
+    // bridgeTaskDispatches and server idempotency tombstones as replay guards.
+    const saved = await chrome.storage.local.get([
+      "bridgePendingQueueCleanup", "bridgePendingTerminalResults",
+      "bridgeTerminalReports", "bridgeTerminalProgress",
+      "bridgeProfileResults", "bridgeProfileQueuedTasks",
+      "bridgeQueuedTask", "bridgeLastResult"
+    ]);
+    const pendingResults = { ...(saved.bridgePendingTerminalResults || {}) };
+    for (const [id, entry] of Object.entries(pendingResults)) {
+      if (Number(entry.tabId) === tabId) delete pendingResults[id];
+    }
+    const reports = { ...(saved.bridgeTerminalReports || {}) };
+    delete reports[key];
+    const progress = { ...(saved.bridgeTerminalProgress || {}) };
+    delete progress[key];
+    const profileResults = { ...(saved.bridgeProfileResults || {}) };
+    const profileQueued = { ...(saved.bridgeProfileQueuedTasks || {}) };
+    if (profileId) {
+      delete profileResults[profileId];
+      delete profileQueued[profileId];
+    }
+    const latest = { ...(saved.bridgePendingQueueCleanup || {}) };
+    delete latest[key];
+    const updates = {
+      bridgePendingQueueCleanup: latest,
+      bridgePendingTerminalResults: pendingResults,
+      bridgeTerminalReports: reports,
+      bridgeTerminalProgress: progress,
+      bridgeProfileResults: profileResults,
+      bridgeProfileQueuedTasks: profileQueued,
+      bridgeLastStatus: {
+        message: "Bridge closed. All queued pings, tasks, and saved outputs were cleared.",
+        kind: "neutral", tabId
+      }
+    };
+    if (!saved.bridgeQueuedTask ||
+        saved.bridgeQueuedTask.profileId === profileId ||
+        Number(saved.bridgeQueuedTask.tabId) === tabId) updates.bridgeQueuedTask = null;
+    if (!saved.bridgeLastResult ||
+        saved.bridgeLastResult.profileId === profileId ||
+        Number(saved.bridgeLastResult.tabId) === tabId) updates.bridgeLastResult = null;
+    await chrome.storage.local.set(updates);
+    return {
+      pings: Number(pings.deleted_count) || 0,
+      tasks: Number(tasks.deleted_count) || 0,
+      terminal: Number(terminal.cleared_count) || 0
+    };
   });
 }
 // Cleanup intent is persisted before the API call. If the worker or network
@@ -252,16 +298,15 @@ async function retryPendingQueueCleanups(tabId = null) {
     const pendingTabId = Number(key);
     if (!Number.isInteger(pendingTabId) || pendingTabId < 0) continue;
 
-    // Legacy markers may have been created by an ordinary Bridge close.
-    // Never erase a live tab's inbox while upgrading from that version.
     let tabStillOpen = false;
     try {
       await chrome.tabs.get(pendingTabId);
       tabStillOpen = true;
     } catch {
-      // A missing tab is the only case where orphaned queue cleanup is valid.
+      // A missing tab is also eligible for orphaned queue cleanup.
     }
-    if (tabStillOpen) {
+    if (tabStillOpen && await isBridgeEnabledForTab(pendingTabId)) {
+      // A later explicit reopen cancels a stale cleanup request.
       await withTabOperation(pendingTabId, async () => {
         const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
         const next = { ...(latest.bridgePendingQueueCleanup || {}) };
@@ -278,8 +323,8 @@ async function retryPendingQueueCleanups(tabId = null) {
     });
   }
 }
-// Open/close transitions serialize with task and ping creation. Closing a
-// Bridge preserves queued pings; only a genuinely closed browser tab is cleaned.
+// Open/close transitions serialize with task and ping creation. Explicit
+// Bridge close purges both inbound/outbound pings and task/output queues.
 async function setBridgeState(tabId, enabled, tabClosing = false) {
   return withTabOperation(tabId, async () => {
     const saved = await chrome.storage.local.get("bridgeTabStates");
@@ -302,9 +347,24 @@ async function setBridgeState(tabId, enabled, tabClosing = false) {
         catch (error) { queueClearError = error.message; }
       }
     } else if (!enabled) {
-      // An already-started submission may finish; no queued message is deleted
-      // merely because the user temporarily closes the Bridge.
-      await waitForActivePingSubmissions(tabId);
+      const submissionsFinished = await waitForActivePingSubmissions(tabId);
+      if (!submissionsFinished) {
+        const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
+        await chrome.storage.local.set({
+          bridgePendingQueueCleanup: {
+            ...(pending.bridgePendingQueueCleanup || {}),
+            [String(tabId)]: true
+          }
+        });
+        queueClearError = "An active ping submission did not settle; full queue cleanup is saved for retry.";
+      } else {
+        try {
+          const cleared = await clearTabPingQueue(tabId);
+          clearedPingCount = cleared.pings;
+        } catch (error) {
+          queueClearError = error.message;
+        }
+      }
     }
     return { enabled, clearedPingCount, queueClearError };
   });
@@ -566,7 +626,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         apiRequestStarted = true;
         const result = await apiRequest("/v1/terminal/execute", {
           method: "POST",
-          body: JSON.stringify({ command, request_id: requestId })
+          body: JSON.stringify({ command, request_id: requestId, tab_id: tabId })
         });
         await updateTerminalProgress(tabId, "output-received", "Terminal output received successfully. Preparing the execution report…", "completed");
         if (!result || typeof result !== "object" ||
