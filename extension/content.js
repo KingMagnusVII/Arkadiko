@@ -957,6 +957,10 @@
         // Use ping detection's turn identity and content-signature history guard.
         // A replacement DOM node must not make an old tagged turn look new.
         const turnIdentity = getStablePingTurnIdentity(captureNode);
+        if (!turnIdentity) {
+          console.warn("OpenClaw task dispatch paused: this ChatGPT turn has no persistent identifier.");
+          return;
+        }
         const processed = processedTasks.get(captureNode) || new Set();
         for (let index = 0; index < tasks.length; index += 1) {
           const task = tasks[index];
@@ -1078,12 +1082,12 @@
     const turnTestId = identified.getAttribute?.("data-testid") || "";
     if (/^conversation-turn-/.test(turnTestId)) return "testid:" + turnTestId;
 
-    // Some ChatGPT layouts omit stable IDs. Include the turn's current ordinal
-    // so two separate turns with identical text do not collapse into one key.
-    const turns = Array.from(document.querySelectorAll(SELECTOR))
-      .map(element => normalize(element) || element);
-    const position = turns.indexOf(node);
-    return "position:" + position + ":" + getText(node);
+    // Never use DOM position as identity: history virtualization or late
+    // hydration can insert turns above this one and change its request ID.
+    // A changed ID bypasses the API's durable idempotency tombstone and can
+    // replay an already-dispatched ping. Fail closed on layouts with no
+    // persistent message/turn identifier instead.
+    return null;
   }
 
   // Tasks and pings use different marker formats, but share the same stable
@@ -1232,6 +1236,12 @@
           }
         }
         if (!stateReady || !enabled || generationActive()) return;
+        // Without a persistent turn ID, any fallback could change after history
+        // insertion and produce a new API request ID for this same assistant turn.
+        if (!getStablePingTurnIdentity(node)) {
+          await reportPingStatus("Ping dispatch paused: this ChatGPT turn has no persistent identifier.");
+          return;
+        }
         // Derive every key in this batch from one immutable text snapshot.
         // Otherwise a late DOM mutation between signature and hash creation
         // could produce two IDs for what the user sees as the same ping.
