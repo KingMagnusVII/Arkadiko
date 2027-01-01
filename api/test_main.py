@@ -10,6 +10,8 @@ from unittest.mock import patch
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from profile_system import clear_profile_task_rows
+
 from main import (
     BACKGROUND_TASKS,
     TaskRequest,
@@ -101,6 +103,30 @@ class TabProfileTests(unittest.TestCase):
             with self.subTest(field=field):
                 with self.assertRaises(ValidationError):
                     TaskRequest(task="Run tests", **{field: value})
+
+    def test_profile_queue_cleanup_is_atomic_and_preserves_running_and_other_tabs(self):
+        db = sqlite3.connect(":memory:")
+        db.execute(
+            "CREATE TABLE tasks (task_id TEXT PRIMARY KEY, profile_id TEXT, tab_id INTEGER, status TEXT)"
+        )
+        db.executemany(
+            "INSERT INTO tasks VALUES (?, ?, ?, ?)",
+            [
+                ("queued", "profile-a", 7, "queued"),
+                ("completed", "profile-a", 7, "completed"),
+                ("running", "profile-a", 7, "running"),
+                ("other-tab", "profile-a", 8, "queued"),
+            ],
+        )
+
+        deleted, running = clear_profile_task_rows(db, "profile-a", 7)
+
+        self.assertEqual((deleted, running), (2, 1))
+        remaining = db.execute(
+            "SELECT task_id, status FROM tasks ORDER BY task_id"
+        ).fetchall()
+        self.assertEqual(remaining, [("other-tab", "queued"), ("running", "running")])
+        db.close()
 
     def test_schema_migrates_existing_task_table(self):
         db = sqlite3.connect(":memory:")
