@@ -456,14 +456,19 @@
     return String(value || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
   }
 
-  function findSubmittedReport(resultId) {
+  function findSubmittedReport(resultId, expectedReport = null) {
     if (!resultId) return null;
+    const expected = expectedReport === null ? null : normalizeSubmittedText(expectedReport);
     const nodes = document.querySelectorAll(
       '[data-message-author-role="user"],[data-conversation-role="user"]'
     );
-    return Array.from(nodes).find(node =>
-      (node.innerText || node.textContent || "").includes("Execution ID: " + resultId)
-    ) || null;
+    return Array.from(nodes).find(node => {
+      const actual = node.innerText || node.textContent || "";
+      if (!actual.includes("Execution ID: " + resultId)) return false;
+      // The execution ID alone is not delivery proof: require the complete
+      // normalized report so a partial or altered user turn stays pending.
+      return expected === null || normalizeSubmittedText(actual) === expected;
+    }) || null;
   }
 
   // Confirm a ping only when a new user turn containing the exact submitted
@@ -507,7 +512,7 @@
       return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
     }
     // Recover an accepted message after a worker/content-script restart.
-    if (findSubmittedReport(resultId)) {
+    if (findSubmittedReport(resultId, report)) {
       await markTerminalReportDelivered(resultId);
       return { ok: true, submitted: true, confirmed: true, alreadyDelivered: true };
     }
@@ -517,7 +522,7 @@
     if (saved.bridgeTerminalSendAttempts?.[resultId]) {
       // Reconcile a previous click before deciding whether another click is safe.
       const appeared = await waitFor(
-        () => findSubmittedReport(resultId),
+        () => findSubmittedReport(resultId, report),
         3000,
         "The previous Send attempt has not appeared in the conversation."
       ).then(() => true).catch(() => false);
@@ -559,7 +564,7 @@
     }, 5000, "The report is in ChatGPT's composer, but its Send button never became available.");
 
     // Check again immediately before clicking in case another retry delivered it.
-    if (resultId && findSubmittedReport(resultId)) {
+    if (resultId && findSubmittedReport(resultId, text)) {
       const current = findComposer();
       if (current && normalizeSubmittedText(composerText(current)) === normalizeSubmittedText(text)) {
         setComposerText(current, "");
@@ -600,7 +605,7 @@
     // A cleared composer or an already-running generation is not proof. Confirm
     // the exact uniquely identified report exists as a new user message instead.
     await waitFor(
-      () => findSubmittedReport(resultId),
+      () => findSubmittedReport(resultId, text),
       15000,
       "NOT CONFIRMED: Send was clicked, but the exact execution report is not visible in the conversation. The report remains queued and is not marked as sent. Check the chat before retrying."
     );
@@ -663,6 +668,18 @@
       });
       if (!begin?.ok) throw new Error(begin?.error || "Bridge closed before ping submission.");
       submissionWindowOpen = true;
+
+      // Validate while the queue row is still only reserved. If the user has
+      // changed the draft during the begin call, release is safe because the
+      // non-retryable 'sending' transition has not happened yet.
+      const preflightComposer = findComposer();
+      const preflightSend = preflightComposer ? findSendButton(preflightComposer) : null;
+      if (preflightComposer !== composer ||
+          normalizeSubmittedText(composerText(preflightComposer)) !== normalizeSubmittedText(messageText) ||
+          preflightSend !== send || !preflightSend || preflightSend.disabled ||
+          preflightSend.getAttribute("aria-disabled") === "true") {
+        throw new Error("Recipient composer changed before submission. The ping was not sent and its reservation will be released.");
+      }
 
       // Snapshot existing user turns before entering the non-retryable sending
       // state. This lets us distinguish a newly accepted message from old text.
