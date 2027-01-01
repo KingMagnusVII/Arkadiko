@@ -185,13 +185,13 @@
   }
 
   function generationActive() {
-    return Array.from(document.querySelectorAll("button")).some(button => {
+    return Array.from(document.querySelectorAll("button,[role='button']")).some(button => {
       if (!isVisible(button)) return false;
       const label = (button.getAttribute("aria-label") || "").toLowerCase();
       const testId = (button.getAttribute("data-testid") || "").toLowerCase();
       const text = (button.innerText || button.textContent || "").trim().toLowerCase();
-      return testId.includes("stop") || label.includes("stop generating") ||
-        label.includes("stop streaming") || text === "stop";
+      return testId.includes("stop") || label.includes("stop") ||
+        text === "stop";
     });
   }
   function extractTasks(text) {
@@ -647,17 +647,19 @@
       "Could not find the recipient ChatGPT message editor."
     );
     await ensureBridgeOpen();
-    // Preflight the recipient UI before touching its composer. With an empty
-    // composer, ChatGPT may disable Send by design, so require the visible Send
-    // control to exist here and verify it becomes enabled after inserting text.
-    if (generationActive() || !findSendButton(composer, false)) {
-      throw new Error("Recipient ChatGPT is busy or its Send control is unavailable; ping remains queued.");
-    }
+    // Wait until ChatGPT has finished generating before touching the composer.
+    // The empty composer normally disables Send, so preflight checks that the
+    // Send control is visible and generation/Stop controls are gone. After text
+    // insertion, the existing enabled-state check verifies it can actually send.
+    await waitFor(() => {
+      if (generationActive()) return null;
+      return findSendButton(composer, false);
+    }, 60000, "Recipient ChatGPT is still generating or its Send control is unavailable; ping remains queued.");
     if (composerText(composer).trim()) {
       throw new Error("Recipient composer contains a draft; ping remains queued.");
     }
-    // Recheck immediately before insertion: generation may have started
-    // while the composer was being inspected.
+    // Recheck immediately before insertion: generation may have started while
+    // the composer was being inspected or while the wait completed.
     if (generationActive() || !findSendButton(composer, false)) {
       throw new Error("Recipient ChatGPT became busy before the ping was inserted; ping remains queued.");
     }
