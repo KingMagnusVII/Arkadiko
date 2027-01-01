@@ -17,6 +17,15 @@ from pydantic import BaseModel, Field, field_validator
 logger = logging.getLogger(__name__)
 
 
+class ProfileTaskQueueCleanupResponse(BaseModel):
+    """Typed result for clearing one profile's queued and completed tasks."""
+
+    profile_id: str
+    tab_id: int
+    deleted_count: int
+    running_count: int
+
+
 class ProfileTaskFields(BaseModel):
     """Optional profile metadata accepted with task submissions."""
 
@@ -127,11 +136,12 @@ def create_profile_router(
     @router.delete(
         "/v1/profiles/{profile_id}/tasks/queue",
         dependencies=[Depends(require_token)],
+        response_model=ProfileTaskQueueCleanupResponse,
     )
     def clear_profile_task_queue(
         profile_id: str,
         tab_id: int = Query(ge=0),
-    ) -> dict[str, int]:
+    ) -> ProfileTaskQueueCleanupResponse:
         """Remove queued task inputs and finished outputs for one Bridge profile.
 
         A running OpenClaw process is not force-killed. Its record remains so
@@ -189,11 +199,11 @@ def create_profile_router(
                 ),
             ) from exc
 
-        return {
-            "profile_id": profile_id,
-            "tab_id": tab_id,
-            "deleted_count": deleted,
-            "running_count": running,
-        }
+        return ProfileTaskQueueCleanupResponse(
+            profile_id=profile_id,
+            tab_id=tab_id,
+            deleted_count=deleted,
+            running_count=running,
+        )
 
     return router
