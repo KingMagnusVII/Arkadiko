@@ -269,3 +269,8 @@ The API implementation is `api/terminal_exec.py`, registered from `api/main.py` 
 
 **Security limitation:** this denylist is a guardrail, not a sandbox. It cannot cover every dangerous program, wrapper, option, alias, or side effect. Commands run automatically without browser confirmation and inherit the Windows permissions of the API process. Use only trusted assistant output and inspect commands before enabling the feature. Regression tests are in `api/test_terminal_exec.py`.
 
+
+
+### Cross-chat queue persistence
+
+Closing or reopening a Bridge does not delete queued pings. A reservation safely aborted before submission is released back to the inbox. Once a ping enters the sending state, it is never automatically re-queued after an uncertain outcome. Safely cancellable messages are cleaned up only when their browser tab is actually closed.

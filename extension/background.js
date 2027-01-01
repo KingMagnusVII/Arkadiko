@@ -252,8 +252,25 @@ async function retryPendingQueueCleanups(tabId = null) {
     const pendingTabId = Number(key);
     if (!Number.isInteger(pendingTabId) || pendingTabId < 0) continue;
 
-    // Coordinate retries with Bridge enable/disable transitions. The marker
-    // snapshot above can become stale while waiting for this tab's operation lock.
+    // Legacy markers may have been created by an ordinary Bridge close.
+    // Never erase a live tab's inbox while upgrading from that version.
+    let tabStillOpen = false;
+    try {
+      await chrome.tabs.get(pendingTabId);
+      tabStillOpen = true;
+    } catch {
+      // A missing tab is the only case where orphaned queue cleanup is valid.
+    }
+    if (tabStillOpen) {
+      await withTabOperation(pendingTabId, async () => {
+        const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
+        const next = { ...(latest.bridgePendingQueueCleanup || {}) };
+        delete next[key];
+        await chrome.storage.local.set({ bridgePendingQueueCleanup: next });
+      });
+      continue;
+    }
+
     await withTabOperation(pendingTabId, async () => {
       const latest = await chrome.storage.local.get("bridgePendingQueueCleanup");
       if (!latest.bridgePendingQueueCleanup?.[key]) return;
@@ -261,21 +278,15 @@ async function retryPendingQueueCleanups(tabId = null) {
     });
   }
 }
-// All open/close transitions share the tab's operation queue with task and
-// ping creation, making the enabled flag and server-side queue cleanup ordered.
-async function setBridgeState(tabId, enabled) {
+// Open/close transitions serialize with task and ping creation. Closing a
+// Bridge preserves queued pings; only a genuinely closed browser tab is cleaned.
+async function setBridgeState(tabId, enabled, tabClosing = false) {
   return withTabOperation(tabId, async () => {
-    if (enabled) {
-      // Treat every enable as a fresh Bridge session. Clear any queue rows
-      // left by a previous session before inbox polling can resume, even if
-      // the earlier close cleanup appeared to succeed.
-      await clearTabPingQueue(tabId);
-    }
     const saved = await chrome.storage.local.get("bridgeTabStates");
     await chrome.storage.local.set({ bridgeTabStates: { ...(saved.bridgeTabStates || {}), [String(tabId)]: enabled } });
     let clearedPingCount = 0;
     let queueClearError = null;
-    if (!enabled) {
+    if (!enabled && tabClosing) {
       const submissionsFinished = await waitForActivePingSubmissions(tabId);
       if (!submissionsFinished) {
         const pending = await chrome.storage.local.get("bridgePendingQueueCleanup");
@@ -285,11 +296,15 @@ async function setBridgeState(tabId, enabled) {
             [String(tabId)]: true
           }
         });
-        queueClearError = "A ping submission did not finish before shutdown. Queue cleanup is saved and will retry when the submission ends or the extension restarts.";
+        queueClearError = "A ping submission did not finish before tab closure. Orphaned queue cleanup is saved for retry.";
       } else {
         try { clearedPingCount = await clearTabPingQueue(tabId); }
         catch (error) { queueClearError = error.message; }
       }
+    } else if (!enabled) {
+      // An already-started submission may finish; no queued message is deleted
+      // merely because the user temporarily closes the Bridge.
+      await waitForActivePingSubmissions(tabId);
     }
     return { enabled, clearedPingCount, queueClearError };
   });
@@ -427,6 +442,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "openclaw-bridge-get-ping-inbox" ||
       message?.type === "openclaw-bridge-get-recipient-context" ||
       message?.type === "openclaw-bridge-ack-ping" ||
+      message?.type === "openclaw-bridge-release-ping" ||
       message?.type === "openclaw-bridge-start-ping" ||
       message?.type === "openclaw-bridge-complete-ping") {
     (async () => {
@@ -440,18 +456,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!Number.isInteger(tabId) || tabId !== message.tabId) {
           throw new Error("The inbox request did not match the requesting ChatGPT tab.");
         }
-        // A content script can only set this flag after the user opens the
-        // Bridge in that exact tab. Reconcile a stale/missing storage entry
-        // from that live tab signal before rejecting its inbox poll.
-        if (message.bridgeEnabled === true) {
-          const saved = await chrome.storage.local.get("bridgeTabStates");
-          const states = { ...(saved.bridgeTabStates || {}) };
-          if (states[String(tabId)] !== true) {
-            states[String(tabId)] = true;
-            await chrome.storage.local.set({ bridgeTabStates: states });
-          }
-        }
-        if (!(await isBridgeEnabledForTab(tabId))) {
+        // Persisted state is authoritative: a delayed poll from before Close
+        // must never silently re-enable the Bridge.
+        if (!(await isBridgeEnabledForTab(tabId)) &&
+            message.type !== "openclaw-bridge-release-ping" &&
+            message.type !== "openclaw-bridge-complete-ping") {
           throw new Error("Open the Bridge in this tab before using cross-chat pings.");
         }
         if (message.type === "openclaw-bridge-get-recipient-context") {
@@ -482,7 +491,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const messageId = String(message.messageId || "").trim();
         if (!messageId) throw new Error("A ping message ID is required for acknowledgement.");
         const action = message.type === "openclaw-bridge-complete-ping" ? "complete"
-          : message.type === "openclaw-bridge-start-ping" ? "start" : "ack";
+          : message.type === "openclaw-bridge-start-ping" ? "start"
+          : message.type === "openclaw-bridge-release-ping" ? "release" : "ack";
         const result = await apiRequest(
           "/v1/cross-convo/messages/" + encodeURIComponent(messageId) + "/" + action,
           { method: "POST", body: JSON.stringify({ tab_id: tabId }) }
@@ -774,7 +784,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   (async () => {
     const tabKey = String(tabId);
     try {
-      await setBridgeState(tabId, false);
+      await setBridgeState(tabId, false, true);
     } catch (error) {
       console.warn("Could not finish Bridge shutdown for closed tab", tabId, error);
       // Preserve cleanup intent. Do not delete the queue while a submission

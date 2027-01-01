@@ -272,8 +272,8 @@
     const stateResult = await chrome.runtime.sendMessage({ type: "openclaw-bridge-set-tab-state", enabled });
     if (!stateResult?.ok) throw new Error(stateResult?.error || "Could not save this tab's bridge state.");
     const closeStatus = stateResult.queueClearError
-      ? "Bridge closed, but queued pings could not be cleared: " + stateResult.queueClearError
-      : "Bridge closed. Cleared " + (stateResult.clearedPingCount || 0) + " queued ping(s).";
+      ? "Bridge closed, but tab cleanup needs attention: " + stateResult.queueClearError
+      : "Bridge closed. Pending pings are preserved.";
     await reportStatus(
       enabled ? "Bridge open. Waiting for tagged assistant tasks." : closeStatus,
       enabled ? "working" : (stateResult.queueClearError ? "error" : "neutral")
@@ -605,17 +605,6 @@
       const button = findSendButton(composer);
       return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" ? button : null;
     }, 5000, "Ping was placed in the recipient composer but Send is unavailable.");
-    // Closing the Bridge while waiting for the Send button must not submit
-    // the message. Remove only the text this delivery attempt inserted.
-    try {
-      await ensureBridgeOpen();
-    } catch (error) {
-      const current = findComposer();
-      if (current && composerText(current).trim() === String(messageText).trim()) {
-        setComposerText(current, "");
-      }
-      throw error;
-    }
     if (generationActive()) {
       const current = findComposer();
       if (current && composerText(current).trim() === String(messageText).trim()) {
@@ -623,58 +612,57 @@
       }
       throw new Error("Recipient ChatGPT became busy before the ping could be sent.");
     }
-    // Consume the queue item before clicking Send. If ChatGPT accepts the
-    // click but UI confirmation or a later network step fails, the inbox
-    // must not offer the same ping again. Favor at-most-once over retrying
-    // an uncertain submission.
-    const ack = await chrome.runtime.sendMessage({
-      type: "openclaw-bridge-ack-ping",
-      messageId,
-      tabId
-    });
-    if (!ack?.ok) {
-      const current = findComposer();
-      if (current && composerText(current).trim() === String(messageText).trim()) {
-        setComposerText(current, "");
-      }
-      throw new Error(ack?.error || "Could not reserve this ping for one-time delivery.");
-    }
 
-    // Closing the Bridge may have cleared this reserved item while the
-    // acknowledgement request was in flight. Recheck before submitting.
+    let reserved = false;
+    let submissionStarted = false;
+    let submissionWindowOpen = false;
     try {
+      const ack = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-ack-ping",
+        messageId,
+        tabId
+      });
+      if (!ack?.ok) throw new Error(ack?.error || "Could not reserve this ping for one-time delivery.");
+      reserved = true;
+
+      // If Close wins before the submission window opens, safely release the
+      // reservation so the message remains available for the next Bridge session.
       await ensureBridgeOpen();
-    } catch (error) {
-      const current = findComposer();
-      if (current && composerText(current).trim() === String(messageText).trim()) {
-        setComposerText(current, "");
-      }
-      throw error;
-    }
+      const begin = await chrome.runtime.sendMessage({
+        type: "openclaw-bridge-begin-ping-submit", messageId
+      });
+      if (!begin?.ok) throw new Error(begin?.error || "Bridge closed before ping submission.");
+      submissionWindowOpen = true;
 
-    // Coordinate the final submit window with Bridge closure.
-    const begin = await chrome.runtime.sendMessage({
-      type: "openclaw-bridge-begin-ping-submit", messageId
-    });
-    if (!begin?.ok) {
-      const current = findComposer();
-      if (current && composerText(current).trim() === String(messageText).trim()) setComposerText(current, "");
-      throw new Error(begin?.error || "Bridge closed before ping submission.");
-    }
-    try {
       const started = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-start-ping", messageId, tabId
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
+      // After 'sending' is recorded, never release or retry: Send may have run.
+      reserved = false;
+      submissionStarted = true;
       send.click();
-      // Send pings immediately; do not wait for DOM reconciliation or manual review.
       const completed = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-complete-ping", messageId, tabId
       });
       if (!completed?.ok) throw new Error(completed?.error || "ChatGPT accepted the ping, but its queue record could not be completed.");
       return { ok: true };
     } finally {
-      await chrome.runtime.sendMessage({ type: "openclaw-bridge-end-ping-submit", messageId }).catch(() => {});
+      if (reserved) {
+        await chrome.runtime.sendMessage({
+          type: "openclaw-bridge-release-ping", messageId, tabId
+        }).catch(error => console.warn("Could not release an aborted ping reservation:", error));
+      }
+      if (submissionWindowOpen) {
+        await chrome.runtime.sendMessage({
+          type: "openclaw-bridge-end-ping-submit", messageId
+        }).catch(() => {});
+      }
+      const current = findComposer();
+      if (!submissionStarted && current &&
+          composerText(current).trim() === String(messageText).trim()) {
+        setComposerText(current, "");
+      }
     }
   }
 

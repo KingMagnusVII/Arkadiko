@@ -359,6 +359,38 @@ def create_cross_convo_router(
                 )
         return {"message_id": message_id, "status": "reserved"}
 
+    @router.post("/v1/cross-convo/messages/{message_id}/release",
+                 dependencies=[Depends(require_token)])
+    def release_message(
+        message_id: str, body: AcknowledgeRequest
+    ) -> dict[str, str]:
+        """Return a reservation to the inbox when delivery was safely aborted.
+
+        Only a reserved message can be released. Once it reaches 'sending',
+        the outcome may be ambiguous and it must never be re-queued here.
+        """
+        with db_connection() as db:
+            cursor = db.execute(
+                """UPDATE cross_convo_messages
+                   SET status='queued', reserved_at=NULL
+                   WHERE message_id=? AND target_tab_id=? AND status='reserved'""",
+                (message_id, body.tab_id),
+            )
+            if cursor.rowcount != 1:
+                row = db.execute(
+                    "SELECT target_tab_id, status FROM cross_convo_messages WHERE message_id=?",
+                    (message_id,),
+                ).fetchone()
+                if row is None:
+                    raise HTTPException(status_code=404, detail="Ping message not found.")
+                if row["target_tab_id"] != body.tab_id:
+                    raise HTTPException(status_code=403, detail="Only the recipient tab can release this message.")
+                raise HTTPException(
+                    status_code=409,
+                    detail="Ping is no longer reserved and cannot be safely re-queued.",
+                )
+        return {"message_id": message_id, "status": "queued"}
+
     @router.post("/v1/cross-convo/messages/{message_id}/start",
                  dependencies=[Depends(require_token)])
     def start_message(

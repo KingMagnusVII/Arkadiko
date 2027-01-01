@@ -503,5 +503,38 @@ class CrossConvoReservationTests(unittest.TestCase):
         self.assertEqual(count, 1)
 
 
+    def test_reserved_ping_can_be_released_back_to_inbox(self):
+        send = self._endpoint("/v1/cross-convo/messages")
+        send(PingRequest(
+            source_tab_id=10, target_tab_id=2,
+            source_profile_name="Main", target_profile_name="Magnus",
+            message="release me", message_id="release-ping",
+        ))
+        acknowledge = self._endpoint("/v1/cross-convo/messages/{message_id}/ack")
+        acknowledge("release-ping", AcknowledgeRequest(tab_id=2))
+        release = self._endpoint("/v1/cross-convo/messages/{message_id}/release")
+
+        result = release("release-ping", AcknowledgeRequest(tab_id=2))
+
+        self.assertEqual(result["status"], "queued")
+        row = self.db.execute(
+            "SELECT status, reserved_at FROM cross_convo_messages WHERE message_id='release-ping'"
+        ).fetchone()
+        self.assertEqual(row["status"], "queued")
+        self.assertIsNone(row["reserved_at"])
+        inbox = self._endpoint("/v1/cross-convo/inbox")(tab_id=2, limit=10)
+        self.assertIn("release-ping", {item["message_id"] for item in inbox})
+
+    def test_sending_ping_cannot_be_released(self):
+        self.db.execute(
+            "UPDATE cross_convo_messages SET status='sending' WHERE message_id='ping-1'"
+        )
+        self.db.commit()
+        release = self._endpoint("/v1/cross-convo/messages/{message_id}/release")
+        with self.assertRaises(HTTPException) as raised:
+            release("ping-1", AcknowledgeRequest(tab_id=2))
+        self.assertEqual(raised.exception.status_code, 409)
+
+
 if __name__ == "__main__":
     unittest.main()
