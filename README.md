@@ -2,7 +2,7 @@
 
 A local-first bridge that lets a user arm automatic, explicitly marked task handoffs from ChatGPT to OpenClaw running on Windows, then returns execution reports to the same conversation.
 
-> Status: early implementation (v0.4). The extension popup contains the Run/Stop controls; no controls are injected into the ChatGPT page. Automation is stopped by default. When the user opens the bridge, only complete assistant messages containing `$OpenClaw$ ... $/OpenClaw$` blocks are handed to the local agent.
+> Status: early implementation (v0.4). The extension popup contains the Open/Close Bridge controls; no controls are injected into the ChatGPT page. Automation is stopped by default. When the user opens the bridge, only complete assistant messages containing `$OpenClaw$ ... $/OpenClaw$` blocks are handed to the local agent.
 ## Intended workflow
 
 1. ChatGPT helps prepare a task.
@@ -30,6 +30,9 @@ The browser extension popup is the control panel for the local execution bridge.
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── api/
 │   ├── main.py
 │   ├── profile_system.py
@@ -48,7 +51,8 @@ The browser extension popup is the control panel for the local execution bridge.
 │   ├── background.js
 │   ├── content.js
 │   ├── popup.html
-│   └── popup.js
+│   ├── popup.js
+│   └── icons/
 ├── images/
 │   ├── Extension_Pop-up.png
 │   └── logo.png
@@ -159,7 +163,7 @@ Can you review the API changes and report any issues?
 
 Do not include routing headers inside the ping body; the extension adds them automatically. The API formats the headers from the saved tab profile names. Rename the sender tab's profile in the extension popup (for example, to `Orchestrator`) if you want that exact name in the `From` line. For recipient-specific ping context, create a plain-text file inside `context_injection` named exactly after the recipient tab's saved Bridge profile, followed by `.txt` (for example, `context_injection/Research.txt` for the profile `Research`). Type your context into that file and save it. When a ping arrives, the extension first reads the ping's target profile name, then checks for that matching file; if it exists, its contents are inserted before the `To` and `From` headers. If the file is absent or empty, delivery continues without extra context. The filename must match the profile name exactly, including capitalization and spaces. The local Bridge API reads the matching file from the repository-root `context_injection` folder and returns it only to authenticated extension requests. The API reads these files when each ping arrives, so editing a context file does not require reloading the extension or restarting the API. These files apply only to incoming pings; task handoffs are sent unchanged. Do not put secrets in them; their contents cannot override system or safety rules. To reply, the recipient uses the sender tab's profile name in a new assistant response. For example, the `Research` tab can send `$ping Main$Hi! I received your message.$/ping$` to reply to `Main`. This supports back-and-forth communication, but replies are not automatic: ChatGPT must explicitly produce another ping marker.
 
-The extension queues each message in the local API's SQLite database. Each recipient tab polls its own inbox and submits queued messages into its ChatGPT conversation only when ChatGPT is not generating and its composer is empty. If the recipient is busy or has an existing draft, the message remains queued until the tab is available. Delivery is acknowledged after submission. Inbox polling and acknowledgements are routed through the extension background worker, which makes the local API requests with the extension's host permissions rather than relying on cross-origin requests from the ChatGPT page.
+The extension queues each message in the local API's SQLite database. Each recipient tab polls its own inbox and submits queued messages into its ChatGPT conversation only when ChatGPT is not generating and its composer is empty. If the recipient is busy or has an existing draft, the message remains queued until the tab is available. The extension claims the item, clicks Send, and then removes the queue row; it does not wait for a DOM confirmation. Inbox polling and acknowledgements are routed through the extension background worker, which makes the local API requests with the extension's host permissions rather than relying on cross-origin requests from the ChatGPT page.
 
 Cross-chat pings obey the OpenClaw Bridge Open/Close switch independently for each tab. The sender's Bridge must be open for its `$ping` marker to be detected and queued; the recipient's Bridge must be open before its inbox can be read or a queued message delivered. Closing either tab's Bridge clears queued or reserved pings associated with that tab. A ping already in the sending step is retained internally as uncertain and is never automatically retried, avoiding accidental duplicate delivery when ChatGPT may have accepted it. Already delivered messages are retained. The popup reports how many queued messages were cleared; if the local API is unavailable, the Bridge still closes but the popup reports that queue cleanup could not be completed. Both tabs must be open with the extension active, have distinct saved profile names, and use the same running local API with a configured Bridge token. The API normally runs at `http://127.0.0.1:8765`. The extension does not grant one ChatGPT page direct access to another; the local API acts as the shared message queue.
 
