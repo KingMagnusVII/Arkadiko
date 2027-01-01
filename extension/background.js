@@ -714,11 +714,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           if (active && !active.size) activeTerminalExecutions.delete(tabId);
           // A close may have timed out while this request was executing.
-          if (!(await isBridgeEnabledForTab(tabId))) {
-            retryPendingQueueCleanups(tabId).catch(error =>
-              console.warn("Deferred terminal queue cleanup failed", tabId, error)
-            );
-          }
+          // The retry is a no-op unless this tab has a persisted cleanup marker.
+          retryPendingQueueCleanups(tabId).catch(error =>
+            console.warn("Deferred terminal queue cleanup failed", tabId, error)
+          );
         }
       }
     })();
