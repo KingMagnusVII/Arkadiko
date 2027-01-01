@@ -666,9 +666,6 @@
         type: "openclaw-bridge-start-ping", messageId, tabId
       });
       if (!started?.ok) throw new Error(started?.error || "Could not start ping submission.");
-      const priorUserTurns = new Set(document.querySelectorAll(
-        '[data-message-author-role="user"],[data-conversation-role="user"]'
-      ));
       send.click();
       // Send pings immediately; do not wait for DOM reconciliation or manual review.
       const completed = await chrome.runtime.sendMessage({
