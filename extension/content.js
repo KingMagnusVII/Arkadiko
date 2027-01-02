@@ -1290,65 +1290,6 @@
           await reportPingStatus("Ping dispatch paused: this ChatGPT turn has no persistent identifier.");
           return;
         }
-        // Derive every key in this batch from one immutable text snapshot.
-        // Otherwise a late DOM mutation between signature and hash creation
-        // could produce two IDs for what the user sees as the same ping.
-        const turnText = getText(node);
-        const pings = extractPings(turnText);
-        const processed = pingProcessed.get(node) || new Set();
-        const pingDeadline = Date.now() + PING_BATCH_TIMEOUT_MS;
-        for (let index = 0; index < pings.length; index += 1) {
-          const ping = pings[index];
-          const key = JSON.stringify([index, ping.targetName, ping.message]);
-          const signature = getPingSignature(node, key, turnText);
-          if (processed.has(key) || pingHistoricalSignatures.has(signature)) continue;
-          if (!stateReady || !enabled) break;
-          let requestId;
-          try {
-            requestId = await getPingRequestId(node, key, turnText);
-          } catch (error) {
-            await reportPingStatus("Could not prepare ping to " + ping.targetName + ": " + error.message);
-            continue;
-          }
-          // The Bridge may have been closed while the request ID was computed.
-          if (!stateReady || !enabled) break;
-          const remainingPingTime = pingDeadline - Date.now();
-          if (remainingPingTime <= 0) {
-            await reportPingStatus(
-              "Ping batch reached its time limit; remaining pings will be retried on a later scan."
-            );
-            break;
-          }
-          let result;
-          try {
-            result = await sendRuntimeMessageWithTimeout({
-              type: "openclaw-bridge-send-ping",
-              targetName: ping.targetName,
-              message: ping.message,
-              requestId
-            }, Math.min(PING_DISPATCH_TIMEOUT_MS, remainingPingTime), "Ping dispatch to " + ping.targetName);
-          } catch (error) {
-            // A ping transport failure must not abort this assistant turn's
-            // independent $exec$ dispatch later in the same processing pass.
-            await reportPingStatus(
-              "Could not queue ping to " + ping.targetName + ": " + error.message
-            );
-            continue;
-          }
-          if (result?.ok) {
-            processed.add(key);
-            pingProcessed.set(node, processed);
-            pingHistoricalSignatures.add(signature);
-            await reportPingStatus(
-              "Ping queued for " + result.targetName + " (message " + result.message_id + ").",
-              "queued"
-            );
-          } else {
-            await reportPingStatus("Could not queue ping to " + ping.targetName + ": " +
-              (result?.error || "Unknown error."));
-          }
-        }
-
         // Run newly observed $exec$ blocks without a browser prompt. The API still
         // enforces its command allowlist and workspace boundary. Record the key
         // before dispatch so a lost response cannot trigger a duplicate terminal.
@@ -1427,6 +1368,67 @@
             execRetryState.delete(signature);
           }
         }
+
+
+        // Derive every key in this batch from one immutable text snapshot.
+        // Otherwise a late DOM mutation between signature and hash creation
+        // could produce two IDs for what the user sees as the same ping.
+        const turnText = getText(node);
+        const pings = extractPings(turnText);
+        const processed = pingProcessed.get(node) || new Set();
+        const pingDeadline = Date.now() + PING_BATCH_TIMEOUT_MS;
+        for (let index = 0; index < pings.length; index += 1) {
+          const ping = pings[index];
+          const key = JSON.stringify([index, ping.targetName, ping.message]);
+          const signature = getPingSignature(node, key, turnText);
+          if (processed.has(key) || pingHistoricalSignatures.has(signature)) continue;
+          if (!stateReady || !enabled) break;
+          let requestId;
+          try {
+            requestId = await getPingRequestId(node, key, turnText);
+          } catch (error) {
+            await reportPingStatus("Could not prepare ping to " + ping.targetName + ": " + error.message);
+            continue;
+          }
+          // The Bridge may have been closed while the request ID was computed.
+          if (!stateReady || !enabled) break;
+          const remainingPingTime = pingDeadline - Date.now();
+          if (remainingPingTime <= 0) {
+            await reportPingStatus(
+              "Ping batch reached its time limit; remaining pings will be retried on a later scan."
+            );
+            break;
+          }
+          let result;
+          try {
+            result = await sendRuntimeMessageWithTimeout({
+              type: "openclaw-bridge-send-ping",
+              targetName: ping.targetName,
+              message: ping.message,
+              requestId
+            }, Math.min(PING_DISPATCH_TIMEOUT_MS, remainingPingTime), "Ping dispatch to " + ping.targetName);
+          } catch (error) {
+            // A ping transport failure must not abort this assistant turn's
+            // independent $exec$ dispatch later in the same processing pass.
+            await reportPingStatus(
+              "Could not queue ping to " + ping.targetName + ": " + error.message
+            );
+            continue;
+          }
+          if (result?.ok) {
+            processed.add(key);
+            pingProcessed.set(node, processed);
+            pingHistoricalSignatures.add(signature);
+            await reportPingStatus(
+              "Ping queued for " + result.targetName + " (message " + result.message_id + ").",
+              "queued"
+            );
+          } else {
+            await reportPingStatus("Could not queue ping to " + ping.targetName + ": " +
+              (result?.error || "Unknown error."));
+          }
+        }
+
       } finally {
         pingProcessing.delete(node);
       }
