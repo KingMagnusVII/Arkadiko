@@ -24,7 +24,34 @@ DENIED_COMMANDS = {
     "taskkill", "stop-computer", "restart-computer", "set-executionpolicy",
 }
 # Split for denylist inspection only; preserve the original shell command.
-_COMMAND_BOUNDARY = re.compile(r"&&|\|\||[&|;<>]")
+# Shell separators inside quoted arguments (for example the semicolon in
+# set "PYTHONPATH=one;two") are data, not command boundaries.
+def _split_command_segments(command: str) -> list[str]:
+    segments: list[str] = []
+    start = 0
+    index = 0
+    in_quotes = False
+    while index < len(command):
+        char = command[index]
+        if char == "^" and index + 1 < len(command):
+            # CMD's caret escapes the following character outside quotes.
+            index += 2
+            continue
+        if char == '"':
+            in_quotes = not in_quotes
+            index += 1
+            continue
+        if not in_quotes and char in "&|;<>":
+            segments.append(command[start:index])
+            if char in "&|" and index + 1 < len(command) and command[index + 1] == char:
+                index += 2
+            else:
+                index += 1
+            start = index
+            continue
+        index += 1
+    segments.append(command[start:])
+    return segments
 
 def _command_name(segment: str) -> str | None:
     segment = segment.strip()
@@ -41,7 +68,7 @@ def validate_command(command: str, workspace: Path) -> tuple[str, Path | None]:
     value = command.strip()
     if not value or any(ord(char) < 32 for char in value):
         raise HTTPException(status_code=422, detail="Command is blank or contains control characters.")
-    for segment in _COMMAND_BOUNDARY.split(value):
+    for segment in _split_command_segments(value):
         name = _command_name(segment)
         if name in DENIED_COMMANDS:
             raise HTTPException(status_code=403, detail=f"{name} is blocked by the terminal denylist.")
