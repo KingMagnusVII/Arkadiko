@@ -1,6 +1,6 @@
 """Run tagged commands in a separate local Windows terminal."""
 from __future__ import annotations
-import json, logging, os, re, shlex, shutil, sqlite3, subprocess, tempfile, threading, time
+import json, logging, os, shlex, shutil, sqlite3, subprocess, tempfile, threading, time
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query
