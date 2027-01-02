@@ -476,18 +476,18 @@
     }) || null;
   }
 
-  // Confirm a ping only when a new user turn containing the exact submitted
-  // text appears. A cleared composer or a successful click is not delivery.
-  function findNewlySubmittedMessage(messageText, previousMessages) {
+  // Count exact user turns rather than relying on DOM node identity.
+  // ChatGPT can replace/recycle message nodes during streaming and hydration,
+  // which otherwise makes a successfully submitted ping look absent.
+  function countSubmittedMessages(messageText) {
     const expected = normalizeSubmittedText(messageText);
-    if (!expected || !previousMessages) return null;
+    if (!expected) return 0;
     const nodes = document.querySelectorAll(
       '[data-message-author-role="user"],[data-conversation-role="user"]'
     );
-    return Array.from(nodes).find(node =>
-      !previousMessages.has(node) &&
+    return Array.from(nodes).filter(node =>
       normalizeSubmittedText(node.innerText || node.textContent || "") === expected
-    ) || null;
+    ).length;
   }
 
   async function markTerminalReportDelivered(resultId) {
@@ -703,11 +703,9 @@
         throw new Error("Recipient composer changed before submission. The ping was not sent and its reservation will be released.");
       }
 
-      // Snapshot existing user turns before entering the non-retryable sending
-      // state. This lets us distinguish a newly accepted message from old text.
-      const previousUserMessages = new WeakSet(Array.from(document.querySelectorAll(
-        '[data-message-author-role="user"],[data-conversation-role="user"]'
-      )));
+      // Snapshot the exact-text count before sending. A count increase proves
+      // a new user turn even if ChatGPT replaces older DOM nodes in the meantime.
+      const previousMatchingCount = countSubmittedMessages(messageText);
       const started = await chrome.runtime.sendMessage({
         type: "openclaw-bridge-start-ping", messageId, tabId
       });
@@ -732,7 +730,7 @@
       submissionStarted = true;
       send.click();
       await waitFor(
-        () => findNewlySubmittedMessage(messageText, previousUserMessages),
+        () => countSubmittedMessages(messageText) > previousMatchingCount,
         15000,
         "NOT CONFIRMED: Send was clicked, but the exact ping is not visible as a new user message. The ping remains non-retryable to prevent duplicates."
       );
@@ -861,9 +859,22 @@
         } catch (error) {
           const detail = error && typeof error.message === "string" && error.message
             ? error.message : String(error || "Unknown delivery error");
+          const composerAfterFailure = findComposer();
+          const composerAfterText = composerAfterFailure
+            ? normalizeSubmittedText(composerText(composerAfterFailure)) : "";
+          const expectedText = typeof addressedMessage === "string"
+            ? normalizeSubmittedText(addressedMessage) : "";
+          const composerState = expectedText && composerAfterText === expectedText
+            ? " The exact ping text is still in the composer."
+            : composerAfterText
+              ? " The composer contains different text and was left untouched."
+              : " The composer is empty or unavailable.";
+          const outcomeState = detail.startsWith("NOT CONFIRMED:")
+            ? " Delivery outcome is uncertain; this ping is held to prevent duplicate submission."
+            : " The queue item will be retried when its delivery preconditions are met.";
           await reportStatus(
-            "Cross-chat ping " + item.message_id + " is still queued: " + detail +
-            " The retained composer text was not cleared; the next inbox poll will retry safely.",
+            "Cross-chat ping " + item.message_id + " delivery issue: " + detail +
+            composerState + outcomeState,
             "error"
           );
           // Do not let one blocked or malformed inbox item cause permanent
