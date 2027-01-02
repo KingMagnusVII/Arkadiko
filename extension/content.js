@@ -833,6 +833,16 @@
         throw new Error(inboxResult?.error || "The extension could not retrieve this tab's inbox.");
       }
       const inbox = inboxResult.messages || [];
+      // A prior ping warning is stale once the recipient inbox is empty and
+      // the composer no longer contains a retained ping draft. Do not leave
+      // an obsolete "still queued" error visible after the queue has moved on.
+      if (inbox.length === 0 && !composerText(findComposer()).trim()) {
+        const { bridgeLastStatus } = await chrome.storage.local.get("bridgeLastStatus");
+        if (typeof bridgeLastStatus?.message === "string" &&
+            bridgeLastStatus.message.startsWith("Cross-chat ping ")) {
+          await chrome.storage.local.remove("bridgeLastStatus");
+        }
+      }
       for (const item of inbox) {
         if (!stateReady || !enabled) break;
         const currentComposer = findComposer();
