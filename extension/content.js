@@ -1294,14 +1294,15 @@
           }
         }
         if (!stateReady || !enabled || generationActive()) return;
-        // Without a persistent turn ID, any fallback could change after history
-        // insertion and produce a new API request ID for this same assistant turn.
-        if (!getStablePingTurnIdentity(node)) {
-          await reportPingStatus("Ping dispatch paused: this ChatGPT turn has no persistent identifier.");
-          return;
-        }
-        // Run newly observed $exec$ blocks without a browser prompt. The API still
-        // enforces its command allowlist and workspace boundary. Record the key
+        // Snapshot the completed assistant turn once so exec and ping keys
+        // are derived from exactly the same text seen by the observer.
+        const turnText = getText(node);
+        if (!turnText) return;
+
+        // Run newly observed $exec$ blocks without a browser prompt. Terminal
+        // execution does not depend on ChatGPT exposing a persistent turn ID.
+        // The API still enforces its command allowlist and workspace boundary.
+        // Record the key
         // before dispatch so a lost response cannot trigger a duplicate terminal.
         const execs = extractExecCommands(turnText);
         for (let index = 0; index < execs.length; index += 1) {
@@ -1380,10 +1381,16 @@
         }
 
 
-        // Derive every key in this batch from one immutable text snapshot.
-        // Otherwise a late DOM mutation between signature and hash creation
-        // could produce two IDs for what the user sees as the same ping.
-        const turnText = getText(node);
+        // Ping request IDs must remain stable across reloads, so fail closed
+        // only for ping dispatch when ChatGPT exposes no persistent turn ID.
+        if (!getStablePingTurnIdentity(node)) {
+          if (extractPings(turnText).length) {
+            await reportPingStatus("Ping dispatch paused: this ChatGPT turn has no persistent identifier.");
+          }
+          return;
+        }
+
+        // Derive every ping key from the immutable snapshot above.
         const pings = extractPings(turnText);
         const processed = pingProcessed.get(node) || new Set();
         const pingDeadline = Date.now() + PING_BATCH_TIMEOUT_MS;
