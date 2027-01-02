@@ -837,6 +837,7 @@
         if (!stateReady || !enabled) break;
         const currentComposer = findComposer();
         if (!currentComposer) break;
+        let expectedPingText = "";
         try {
           if (!stateReady || !enabled) break;
           const bridgeState = await chrome.runtime.sendMessage({ type: "openclaw-bridge-get-tab-state" });
@@ -855,6 +856,7 @@
           const targetContext = await loadTargetBridgeContext(targetProfileName, identity.tabId);
           const addressedMessage =
             "[Context for " + targetProfileName + "]\n" + targetContext + "\n\n" + formattedMessage;
+          expectedPingText = addressedMessage;
           await deliverPingToChat(addressedMessage, item.message_id, identity.tabId);
         } catch (error) {
           const detail = error && typeof error.message === "string" && error.message
@@ -862,8 +864,7 @@
           const composerAfterFailure = findComposer();
           const composerAfterText = composerAfterFailure
             ? normalizeSubmittedText(composerText(composerAfterFailure)) : "";
-          const expectedText = typeof addressedMessage === "string"
-            ? normalizeSubmittedText(addressedMessage) : "";
+          const expectedText = normalizeSubmittedText(expectedPingText);
           const composerState = expectedText && composerAfterText === expectedText
             ? " The exact ping text is still in the composer."
             : composerAfterText
